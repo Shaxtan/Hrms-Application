@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart' hide FormData, MultipartFile;
 import 'package:image_picker/image_picker.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/constants/employment_requirements.dart';
 import '../../../../core/network/api_client.dart';
@@ -181,43 +180,6 @@ class AddEmployeeController extends GetxController {
   final pfController = TextEditingController();
   final esicController = TextEditingController();
 
-  // ── Local draft persistence ───────────────────────────────────────────────
-  // Typed fields + simple dropdown selections are saved to secure storage
-  // (debounced) as the user edits, and reloaded when the page is reopened, so
-  // the form survives an interruption (a call, backgrounding, navigating away
-  // and back) and only goes blank on a manual Reset or a successful create.
-  // NOTE: photo/documents and the cascading Job Details dropdowns are not
-  // persisted — only the fields the user types plus the standalone dropdowns.
-  static const _storage = FlutterSecureStorage();
-  static const _draftKey = 'add_employee_draft_v1';
-  bool _draftLoaded = false;
-  Timer? _draftDebounce;
-
-  /// The text fields that are saved/restored, keyed by a stable draft key.
-  Map<String, TextEditingController> get _draftFields => {
-        'aadhaar': aadhaarController,
-        'fullName': fullNameController,
-        'fatherHusbandName': fatherHusbandNameController,
-        'motherName': motherNameController,
-        'email': emailController,
-        'phone': phoneController,
-        'secondaryPhone': secondaryPhoneController,
-        'dob': dobController,
-        'bloodGroup': bloodGroupController,
-        'caste': casteController,
-        'permanentAddress': permanentAddressController,
-        'currentAddress': currentAddressController,
-        'joiningDate': joiningDateController,
-        'confirmationDate': confirmationDateController,
-        'bankAccount': bankAccountController,
-        'ifsc': ifscController,
-        'bankBranch': bankBranchController,
-        'pan': panController,
-        'uan': uanController,
-        'pf': pfController,
-        'esic': esicController,
-      };
-
   // Confirmation date disabled for now — uncomment to restore.
   // bool _confirmationTouched = false;
 
@@ -334,154 +296,6 @@ class AddEmployeeController extends GetxController {
     emailController.addListener(_onEmailChanged);
     phoneController.addListener(_onPhoneChanged);
     ifscController.addListener(_onIfscChanged);
-
-    // Restore any saved draft, then start auto-saving on change.
-    _restoreDraft();
-  }
-
-  // ── Draft save / restore ──────────────────────────────────────────────────
-  /// Loads a saved draft (if any) into the form, then wires up auto-save.
-  Future<void> _restoreDraft() async {
-    try {
-      final raw = await _storage.read(key: _draftKey);
-      if (raw != null && raw.isNotEmpty) {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) _applyDraft(decoded);
-      }
-    } catch (_) {
-      // Corrupt/unreadable draft — ignore and start clean.
-    }
-    _draftLoaded = true;
-    _wireDraftAutosave();
-    recomputeMissing();
-  }
-
-  /// Populates the form from a decoded draft map. Only non-cascading fields are
-  /// restored, so the Job Details reactive wiring is never fought.
-  void _applyDraft(Map<String, dynamic> m) {
-    _draftFields.forEach((key, controller) {
-      final v = m[key];
-      if (v is String) controller.text = v;
-    });
-    final employment = m['employmentType'];
-    if (employment is String && employment.isNotEmpty) {
-      employmentType.value = employment;
-    }
-    final consent = m['aadhaarConsentGiven'];
-    if (consent is bool) aadhaarConsentGiven.value = consent;
-    final gender = m['gender'];
-    if (gender is String) genderValue.value = gender;
-    final marital = m['maritalStatus'];
-    if (marital is String) maritalStatusValue.value = marital;
-    final bg = m['bloodGroupValue'];
-    if (bg is String) bloodGroupValue.value = bg;
-    final caste = m['casteValue'];
-    if (caste is String) casteValue.value = caste;
-    final bank = m['bankName'];
-    if (bank is String) bankNameValue.value = bank;
-    final fam = m['familyMembers'];
-    if (fam is List) {
-      familyMembers.assignAll(
-          fam.map((e) => Map<String, dynamic>.from(e as Map)).toList());
-    }
-    final emg = m['emergencyContacts'];
-    if (emg is List) {
-      emergencyContacts.assignAll(
-          emg.map((e) => Map<String, dynamic>.from(e as Map)).toList());
-    }
-  }
-
-  /// Attaches listeners that debounce-save the draft whenever a saved field
-  /// changes. Called once, after the initial restore, so loading never
-  /// triggers a save.
-  void _wireDraftAutosave() {
-    for (final c in _draftFields.values) {
-      c.addListener(_scheduleDraftSave);
-    }
-    ever(employmentType, (_) => _scheduleDraftSave());
-    ever(aadhaarConsentGiven, (_) => _scheduleDraftSave());
-    ever(genderValue, (_) => _scheduleDraftSave());
-    ever(maritalStatusValue, (_) => _scheduleDraftSave());
-    ever(bloodGroupValue, (_) => _scheduleDraftSave());
-    ever(casteValue, (_) => _scheduleDraftSave());
-    ever(bankNameValue, (_) => _scheduleDraftSave());
-    ever(familyMembers, (_) => _scheduleDraftSave());
-    ever(emergencyContacts, (_) => _scheduleDraftSave());
-  }
-
-  void _scheduleDraftSave() {
-    if (!_draftLoaded) return;
-    _draftDebounce?.cancel();
-    _draftDebounce = Timer(const Duration(milliseconds: 350), _saveDraftNow);
-  }
-
-  Future<void> _saveDraftNow() async {
-    if (!_draftLoaded) return;
-    try {
-      final m = <String, dynamic>{};
-      _draftFields.forEach((key, c) => m[key] = c.text);
-      m['employmentType'] = employmentType.value;
-      m['aadhaarConsentGiven'] = aadhaarConsentGiven.value;
-      m['gender'] = genderValue.value;
-      m['maritalStatus'] = maritalStatusValue.value;
-      m['bloodGroupValue'] = bloodGroupValue.value;
-      m['casteValue'] = casteValue.value;
-      m['bankName'] = bankNameValue.value;
-      m['familyMembers'] = familyMembers.toList();
-      m['emergencyContacts'] = emergencyContacts.toList();
-      await _storage.write(key: _draftKey, value: jsonEncode(m));
-    } catch (_) {
-      // Best-effort — never block the UI on a failed write.
-    }
-  }
-
-  /// Clears the whole form (fields, dropdowns, staged lists, photo/docs) and
-  /// deletes the saved draft. Wired to the Reset button.
-  Future<void> resetForm() async {
-    _draftDebounce?.cancel();
-    for (final c in _draftFields.values) {
-      c.clear();
-    }
-    clientController.clear();
-    branchController.clear();
-    departmentController.clear();
-    designationController.clear();
-
-    employmentType.value = 'CONTRACT';
-    aadhaarConsentGiven.value = false;
-    genderValue.value = '';
-    maritalStatusValue.value = '';
-    bloodGroupValue.value = '';
-    casteValue.value = '';
-    bankNameValue.value = '';
-    sameAsPermAddress.value = false;
-
-    selectedClientId.value = null;
-    selectedBranchId.value = null;
-    selectedDepartmentId.value = null;
-    selectedDesignationId.value = null;
-
-    familyMembers.clear();
-    emergencyContacts.clear();
-
-    profilePicture.value = null;
-    profilePictureBytes.value = null;
-    profilePictureName.value = '';
-    documents.clear();
-    documentBytes.clear();
-    documentNames.clear();
-
-    aadhaarCheckState.value = 'IDLE';
-    aadhaarExisting.value = null;
-    emailCheckState.value = 'IDLE';
-    phoneCheckState.value = 'IDLE';
-    ifscCheckState.value = 'IDLE';
-    ifscDetails.value = null;
-
-    try {
-      await _storage.delete(key: _draftKey);
-    } catch (_) {}
-    recomputeMissing();
   }
 
   // ── Input rules (controller-level) ────────────────────────────────────────
@@ -718,7 +532,6 @@ class AddEmployeeController extends GetxController {
     _emailDebounce?.cancel();
     _phoneDebounce?.cancel();
     _ifscDebounce?.cancel();
-    _draftDebounce?.cancel();
     for (final c in [
       bankBranchController,
       aadhaarController,
@@ -748,6 +561,9 @@ class AddEmployeeController extends GetxController {
     ]) {
       c.dispose();
     }
+    // The form is going away (logout, or the shell being rebuilt) — anything
+    // it picked and never submitted would otherwise stay in the cache forever.
+    _deleteAllTempFiles();
     super.onClose();
   }
 
@@ -840,13 +656,44 @@ class AddEmployeeController extends GetxController {
   // Confirmation date disabled for now — uncomment to restore.
   // void markConfirmationTouched() => _confirmationTouched = true;
 
-  void setDocument(String key, File file) => documents[key] = file;
+  /// image_picker copies every picked image into the app's cache directory
+  /// and never deletes it. The bytes are read into memory at pick time and
+  /// that is what gets uploaded, so the on-disk copy is dead weight from then
+  /// on — and at an Aadhaar front/back, PAN, bank proof and photo per hire,
+  /// months of onboarding leave hundreds of MB the app keeps carrying.
+  /// Mobile only: on web the "path" is a blob URL and dart:io can't touch it.
+  static void deleteTempFile(File? f) {
+    if (kIsWeb || f == null) return;
+    try {
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {
+      // Already gone, or the OS reclaimed it — nothing to do.
+    }
+  }
+
+  /// Every picked file this form still holds on disk.
+  void _deleteAllTempFiles() {
+    for (final f in documents.values) {
+      deleteTempFile(f);
+    }
+    deleteTempFile(profilePicture.value);
+  }
+
+  void setDocument(String key, File file) {
+    // Re-picking a slot orphans the previous file — remove it now rather than
+    // leaving it in the cache for good.
+    final old = documents[key];
+    if (old != null && old.path != file.path) deleteTempFile(old);
+    documents[key] = file;
+  }
+
   void setDocumentBytes(String key, List<int> bytes, String name) {
     documentBytes[key] = bytes;
     documentNames[key] = name;
   }
 
   void clearDocument(String key) {
+    deleteTempFile(documents[key]);
     documents.remove(key);
     documentBytes.remove(key);
     documentNames.remove(key);
@@ -1228,20 +1075,17 @@ class AddEmployeeController extends GetxController {
 
     submitting.value = false;
 
-    // Employee created — the saved draft is no longer needed, so clear it so a
-    // fresh Add Employee form starts blank next time.
-    if (createdEmployeeId.value != null) {
-      _draftDebounce?.cancel();
-      try {
-        await _storage.delete(key: _draftKey);
-      } catch (_) {}
-    }
-
     // The employee record exists now — refresh the Dashboard and Employees
     // tabs, and switch to Employees behind the result sheet, so tapping
     // Done lands on the updated list.
     _refreshDashboardAndList();
     TabSwitcher.switchTo(1); // 1 = Employees tab in MainShell
+
+    // Every upload step has run and used the in-memory bytes. The picker's
+    // copies on disk are no longer needed by anything. profilePicture stays
+    // set — it doubles as the "has a photo" flag and the preview renders from
+    // bytes — only the file underneath goes.
+    _deleteAllTempFiles();
 
     _showSuccess();
   }
@@ -1361,50 +1205,7 @@ class AddEmployeePage extends StatelessWidget {
             ),
           );
         }),
-        // Manually clear the whole form (and the saved draft).
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: TextButton.icon(
-            onPressed: () => _confirmReset(context, ctrl),
-            icon: const Icon(Icons.restart_alt_rounded,
-                size: 18, color: AppColors.danger),
-            label: Text('Reset',
-                style: AppTextStyles.caption.copyWith(
-                    color: AppColors.danger, fontWeight: FontWeight.w600)),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 36),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-          ),
-        ),
       ],
-    );
-  }
-
-  /// Asks for confirmation before wiping the form, then resets it.
-  void _confirmReset(BuildContext context, AddEmployeeController ctrl) {
-    Get.dialog(
-      AlertDialog(
-        title: const Text('Reset form?'),
-        content: const Text(
-            'This clears everything you have entered, including the saved '
-            'draft. This cannot be undone.'),
-        actions: [
-          TextButton(
-            onPressed: () => Get.back(),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              Get.back();
-              ctrl.resetForm();
-            },
-            child:
-                const Text('Reset', style: TextStyle(color: AppColors.danger)),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1626,6 +1427,8 @@ class _PhotoHeader extends StatelessWidget {
     final img = await ImagePicker()
         .pickImage(source: src, maxWidth: 800, imageQuality: 85);
     if (img != null) {
+      // Replacing a photo orphans the old picker copy — remove it.
+      AddEmployeeController.deleteTempFile(ctrl.profilePicture.value);
       ctrl.profilePicture.value = File(img.path);
       ctrl.profilePictureBytes.value = await img.readAsBytes();
       ctrl.profilePictureName.value = img.name;
@@ -1727,7 +1530,11 @@ class _PhotoHeader extends StatelessWidget {
         ),
         Obx(() => ctrl.profilePicture.value != null
             ? GestureDetector(
-                onTap: () => ctrl.profilePicture.value = null,
+                onTap: () {
+                  AddEmployeeController.deleteTempFile(
+                      ctrl.profilePicture.value);
+                  ctrl.profilePicture.value = null;
+                },
                 child: const Icon(Icons.close_rounded,
                     color: AppColors.textTertiary, size: 18),
               )
@@ -1880,7 +1687,12 @@ class _IdentitySection extends StatelessWidget {
       builder: (_) => const _PickerSheet(title: 'Upload Document'),
     );
     if (src == null) return;
-    final img = await ImagePicker().pickImage(source: src, imageQuality: 90);
+    // No size cap meant every document was stored and uploaded at the full
+    // camera resolution — 12 to 50 MP, several MB each. 2048 px on the long
+    // edge keeps an ID card or bank proof fully legible while cutting the
+    // file — and the upload over mobile data — to a fraction of that.
+    final img = await ImagePicker().pickImage(
+        source: src, maxWidth: 2048, maxHeight: 2048, imageQuality: 90);
     if (img != null) {
       ctrl.setDocument(key, File(img.path));
       final bytes = await img.readAsBytes();
@@ -2565,7 +2377,7 @@ class _JobDetailsSection extends StatelessWidget {
         return AppDropdown<int>(
           label: 'Designation',
           value: ctrl.selectedDesignationId.value,
-          required: true,
+          required: false, // Designation is optional
           enabled: !loading && items.isNotEmpty,
           hint: loading
               ? 'Loading designations…'
@@ -2812,7 +2624,12 @@ class _DocumentsSection extends StatelessWidget {
       builder: (_) => const _PickerSheet(title: 'Upload Document'),
     );
     if (src == null) return;
-    final img = await ImagePicker().pickImage(source: src, imageQuality: 90);
+    // No size cap meant every document was stored and uploaded at the full
+    // camera resolution — 12 to 50 MP, several MB each. 2048 px on the long
+    // edge keeps an ID card or bank proof fully legible while cutting the
+    // file — and the upload over mobile data — to a fraction of that.
+    final img = await ImagePicker().pickImage(
+        source: src, maxWidth: 2048, maxHeight: 2048, imageQuality: 90);
     if (img != null) {
       ctrl.setDocument(key, File(img.path));
       final bytes = await img.readAsBytes();
