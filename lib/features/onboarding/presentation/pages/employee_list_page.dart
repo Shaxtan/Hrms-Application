@@ -89,6 +89,25 @@ class _SearchBar extends StatelessWidget {
                 value: 'ACTIVE',
                 label: 'Active',
                 color: AppColors.success),
+            // The portal's full status set (EmployeeFilters STATUS_OPTIONS).
+            // DEPLOYED / UNASSIGNED / INACTIVE are groups the server resolves,
+            // not stored statuses — e.g. INACTIVE is terminated, resigned or
+            // absconding — so they only work because nothing on the device
+            // re-filters the rows any more.
+            _Chip(
+                ctrl: ctrl,
+                t: t,
+                type: 'status',
+                value: 'DEPLOYED',
+                label: 'Deployed',
+                color: AppColors.success),
+            _Chip(
+                ctrl: ctrl,
+                t: t,
+                type: 'status',
+                value: 'UNASSIGNED',
+                label: 'Unassigned',
+                color: AppColors.warning),
             _Chip(
                 ctrl: ctrl,
                 t: t,
@@ -103,6 +122,20 @@ class _SearchBar extends StatelessWidget {
                 value: 'PENDING_SALARY_SETUP',
                 label: 'Salary Setup',
                 color: AppColors.info),
+            _Chip(
+                ctrl: ctrl,
+                t: t,
+                type: 'status',
+                value: 'REJECTED',
+                label: 'Rejected',
+                color: AppColors.danger),
+            _Chip(
+                ctrl: ctrl,
+                t: t,
+                type: 'status',
+                value: 'INACTIVE',
+                label: 'Inactive',
+                color: AppColors.danger),
             const SizedBox(width: 12),
             Container(width: 1, height: 20, color: t.border),
             const SizedBox(width: 12),
@@ -255,9 +288,26 @@ class _EmployeeList extends StatelessWidget {
         onRefresh: () => ctrl.fetchEmployees(),
         child: ListView.separated(
           padding: const EdgeInsets.all(16),
-          itemCount: items.length,
+          // One extra row at the end while more pages exist on the server.
+          itemCount: items.length + (ctrl.hasMore ? 1 : 0),
           separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (_, i) => _EmployeeCard(emp: items[i], t: t),
+          itemBuilder: (_, i) {
+            if (i >= items.length) {
+              // Reaching the end asks for the next page — the list used to
+              // stop at the first 50 while the header showed the real total.
+              WidgetsBinding.instance
+                  .addPostFrameCallback((_) => ctrl.loadMore());
+              return const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(
+                    child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2))),
+              );
+            }
+            return _EmployeeCard(emp: items[i], t: t);
+          },
         ),
       );
     });
@@ -315,7 +365,8 @@ class _EmployeeCard extends StatelessWidget {
                               color: t.textTert, fontFamily: 'monospace')),
                       const SizedBox(height: 6),
                       Row(children: [
-                        if (emp.designation != null) ...[
+                        if (emp.designation != null &&
+                            emp.designation!.isNotEmpty) ...[
                           Icon(Icons.work_outline_rounded,
                               size: 11, color: t.textTert),
                           const SizedBox(width: 3),
@@ -327,18 +378,19 @@ class _EmployeeCard extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis)),
                           const SizedBox(width: 8),
                         ],
-                        Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                                color: tc.$1,
-                                borderRadius:
-                                    BorderRadius.circular(AppRadius.full)),
-                            child: Text(tc.$3,
-                                style: AppTextStyles.caption.copyWith(
-                                    color: tc.$2,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600))),
+                        if (emp.employmentType.isNotEmpty)
+                          Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                  color: tc.$1,
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.full)),
+                              child: Text(tc.$3,
+                                  style: AppTextStyles.caption.copyWith(
+                                      color: tc.$2,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600))),
                       ]),
                       if (emp.branch != null) ...[
                         const SizedBox(height: 4),

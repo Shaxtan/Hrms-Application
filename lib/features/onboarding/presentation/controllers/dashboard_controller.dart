@@ -27,8 +27,13 @@ class WorkforceSummary {
   });
 
   int get unassigned => bench;
-  double get unassignedPct =>
-      totalEmployees > 0 ? (bench / totalEmployees * 100) : 0;
+
+  /// The portal shows `fmtPct(w.benchRatio)` "of working": benchRatio is a
+  /// 0–1 fraction the SERVER computes against the working population. This
+  /// used to divide bench by totalEmployees on the device — a different
+  /// denominator (total includes pending salary setup, rejected, deactivated)
+  /// so the app's percentage never matched the portal's. Read, don't derive.
+  double get unassignedPct => benchRatio * 100;
 
   factory WorkforceSummary.fromJson(Map<String, dynamic> j) => WorkforceSummary(
         totalEmployees: j['totalEmployees'] ?? 0,

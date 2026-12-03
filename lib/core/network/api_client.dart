@@ -294,16 +294,34 @@ class _AuthInterceptor extends Interceptor {
   @override
   void onRequest(
       RequestOptions options, RequestInterceptorHandler handler) async {
-    final token = await _storage.read(key: 'auth_token');
+    // This runs on EVERY request. The three keys used to be read one after
+    // another — three serial round trips into the Keystore-backed store before
+    // the request could even leave — so the dashboard's burst of calls after
+    // login queued up a dozen of them. Read together, they cost one wait.
+    final stored = await Future.wait([
+      _storage.read(key: 'auth_token'),
+      _storage.read(key: 'tenant_id'),
+    ]);
+    final token = stored[0];
     if (token != null && !_isPublic(options.path)) {
       options.headers['Authorization'] = 'Bearer $token';
       // Prefer stored; fall back to JWT decode (same as web interceptor)
-      final tenantId = await _storage.read(key: 'tenant_id') ??
-          ApiClient.getTenantIdFromToken(token);
+      final tenantId = stored[1] ?? ApiClient.getTenantIdFromToken(token);
       options.headers['X-Tenant-ID'] = tenantId ?? '0';
-      final branchId = await _storage.read(key: 'branch_id') ??
-          ApiClient.getBranchIdFromToken(token);
-      if (branchId != null) options.headers['X-Branch-ID'] = branchId;
+      // NO X-Branch-ID on data requests — matching the portal exactly.
+      //
+      // The portal's axiosInstance deletes X-Branch-ID / X-Client-ID /
+      // X-Department-ID from every data request ("this bundle never sends them
+      // on data requests"); with no scope header at all the server returns ALL
+      // client companies the user can reach. The backend still honours the old
+      // header for compatibility (DEC-04), so sending it here silently narrowed
+      // the dashboard summary AND the employee list to a single branch — the
+      // app and the portal were answering two different questions, which is
+      // why the cards and the list disagreed.
+      //
+      // The one place X-Branch-ID belongs is the token refresh (performRefresh
+      // below), where it keeps the active-branch claim on the re-issued token —
+      // the portal does exactly the same there, and that is left unchanged.
     }
     if (options.data is FormData) options.headers.remove('Content-Type');
     handler.next(options);
