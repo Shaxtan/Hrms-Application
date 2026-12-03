@@ -10,9 +10,8 @@ enum EmploymentType {
   final String value;
   final String label;
 
-  static EmploymentType fromValue(String v) =>
-      EmploymentType.values.firstWhere((e) => e.value == v,
-          orElse: () => EmploymentType.contract);
+  static EmploymentType fromValue(String v) => EmploymentType.values
+      .firstWhere((e) => e.value == v, orElse: () => EmploymentType.contract);
 }
 
 enum FieldRequirement { mandatory, optional }
@@ -24,40 +23,62 @@ const _O = FieldRequirement.optional;
 
 // { contract, naps, fullTime, intern }
 const Map<String, Map<String, FieldRequirement>> fieldMatrix = {
-  'aadhaarNumber':     {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'fullName':          {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'fatherHusbandName': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'motherName':        {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'email':             {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'phone':             {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'secondaryPhone':    {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'dateOfBirth':       {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'gender':            {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'maritalStatus':     {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'bloodGroup':        {'CONTRACT': _O, 'NAPS': _O, 'FULL_TIME': _M, 'INTERN': _O},
-  'caste':             {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'permanentAddress':  {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'currentAddress':    {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'joiningDate':       {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'clientCompanyId':   {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'branchId':          {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'departmentId':      {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'designationId':     {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'bankName':          {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'bankAccountNumber': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'ifscCode':          {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'pan':               {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'familyDetails':     {'CONTRACT': _M, 'NAPS': _O, 'FULL_TIME': _M, 'INTERN': _O},
+  'aadhaarNumber': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'fullName': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'fatherHusbandName': {
+    'CONTRACT': _M,
+    'NAPS': _M,
+    'FULL_TIME': _M,
+    'INTERN': _M
+  },
+  'motherName': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'email': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'phone': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'secondaryPhone': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'dateOfBirth': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'gender': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'maritalStatus': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'bloodGroup': {'CONTRACT': _O, 'NAPS': _O, 'FULL_TIME': _M, 'INTERN': _O},
+  'caste': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'permanentAddress': {
+    'CONTRACT': _M,
+    'NAPS': _M,
+    'FULL_TIME': _M,
+    'INTERN': _M
+  },
+  'currentAddress': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'joiningDate': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'clientCompanyId': {
+    'CONTRACT': _M,
+    'NAPS': _M,
+    'FULL_TIME': _M,
+    'INTERN': _M
+  },
+  'branchId': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'departmentId': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  // Optional for every type — a hire can be created before a designation is
+  // decided; it can be set later from the employee record.
+  'designationId': {'CONTRACT': _O, 'NAPS': _O, 'FULL_TIME': _O, 'INTERN': _O},
+  'bankName': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'bankAccountNumber': {
+    'CONTRACT': _M,
+    'NAPS': _M,
+    'FULL_TIME': _M,
+    'INTERN': _M
+  },
+  'ifscCode': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'pan': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'familyDetails': {'CONTRACT': _M, 'NAPS': _O, 'FULL_TIME': _M, 'INTERN': _O},
 };
 
 const Map<String, Map<String, FieldRequirement>> docMatrix = {
   'AADHAAR_FRONT': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'AADHAAR_BACK':  {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'BANK_PROOF':    {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'PAN_CARD':      {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'MARK_SHEET':    {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
-  'SIGNATURE':     {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _O, 'INTERN': _M},
-  'PHOTO':         {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'AADHAAR_BACK': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'BANK_PROOF': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'PAN_CARD': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'MARK_SHEET': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
+  'SIGNATURE': {'CONTRACT': _O, 'NAPS': _M, 'FULL_TIME': _O, 'INTERN': _M},
+  'PHOTO': {'CONTRACT': _M, 'NAPS': _M, 'FULL_TIME': _M, 'INTERN': _M},
 };
 
 const Map<String, String> fieldLabels = {
@@ -104,7 +125,12 @@ bool isFieldRequired(
   bool isAdmin = false,
   bool hasClient = false,
 }) {
-  final placementFields = {'clientCompanyId', 'branchId', 'departmentId', 'designationId'};
+  final placementFields = {
+    'clientCompanyId',
+    'branchId',
+    'departmentId',
+    'designationId'
+  };
   final req = fieldMatrix[field]?[type] == FieldRequirement.mandatory;
   if (!req) return false;
   if (placementFields.contains(field) && isAdmin && !hasClient) return false;
@@ -114,9 +140,11 @@ bool isFieldRequired(
 bool isDocRequired(String type, String docKey) =>
     docMatrix[docKey]?[type] == FieldRequirement.mandatory;
 
-List<String> requiredFieldKeys(String type, {bool isAdmin = false, bool hasClient = false}) =>
+List<String> requiredFieldKeys(String type,
+        {bool isAdmin = false, bool hasClient = false}) =>
     fieldMatrix.keys
-        .where((f) => isFieldRequired(type, f, isAdmin: isAdmin, hasClient: hasClient))
+        .where((f) =>
+            isFieldRequired(type, f, isAdmin: isAdmin, hasClient: hasClient))
         .toList();
 
 List<String> requiredDocKeys(String type) =>

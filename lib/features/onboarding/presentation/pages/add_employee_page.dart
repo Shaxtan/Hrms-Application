@@ -1400,8 +1400,8 @@ class AddEmployeePage extends StatelessWidget {
               Get.back();
               ctrl.resetForm();
             },
-            child: const Text('Reset',
-                style: TextStyle(color: AppColors.danger)),
+            child:
+                const Text('Reset', style: TextStyle(color: AppColors.danger)),
           ),
         ],
       ),
@@ -2565,7 +2565,7 @@ class _JobDetailsSection extends StatelessWidget {
         return AppDropdown<int>(
           label: 'Designation',
           value: ctrl.selectedDesignationId.value,
-          required: true,
+          required: false, // Designation is optional
           enabled: !loading && items.isNotEmpty,
           hint: loading
               ? 'Loading designations…'
