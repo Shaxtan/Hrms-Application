@@ -179,7 +179,13 @@ class SessionManager extends GetxService with WidgetsBindingObserver {
     if (_refreshing) return;
 
     final token = await _readToken();
-    if (token == null || token.isEmpty) return;
+    if (token == null || token.isEmpty) {
+      // The session already ended another way (a refused refresh wipes the
+      // token). Stop, so this timer can't show a second, misleading
+      // "signed out after inactivity" later on the login screen.
+      stop();
+      return;
+    }
 
     final expiry = ApiClient.accessTokenExpiry(token);
     // No readable `exp` means we cannot tell when it dies; leave it to the 401

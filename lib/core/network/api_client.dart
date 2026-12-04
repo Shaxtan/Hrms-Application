@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/painting.dart' show EdgeInsets;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 // hide Response/FormData/MultipartFile — dio owns these types here.
 import 'package:get/get.dart' hide Response, FormData, MultipartFile;
@@ -201,6 +202,48 @@ class ApiClient {
 
   static Dio get instance => _dio;
 
+  // ── Refresh credential (mobile) ───────────────────────────────────────────
+  // Android/iOS have no cookie store, so the refresh cookie is captured from
+  // Set-Cookie and replayed by hand on /auth/refresh. Three things made that
+  // fail and log the user out ~15 minutes in, mid-onboarding:
+  //  1. Only a cookie named exactly `refreshToken` was recognised. Any other
+  //     name (refresh_token, REFRESH_TOKEN, hrms_refresh…) was never stored,
+  //     so there was nothing to refresh with when the token ran out.
+  //  2. Only the LOGIN response was read. /auth/refresh goes through its own
+  //     Dio without this interceptor, so a refresh cookie the server ROTATES
+  //     on every refresh was thrown away, and the next refresh replayed a
+  //     dead one.
+  //  3. The keep-alive timer and a 401 could refresh at the same moment,
+  //     both spending the same (single-use) refresh cookie — the loser
+  //     failed and ended the session. Refresh is now single-flight.
+  static const _refreshValueKey = 'refresh_token';
+  static const _refreshNameKey = 'refresh_cookie_name';
+  static final _refreshCookieRe = RegExp(
+      r'(?:^|[\s,;])([A-Za-z0-9_\-]*refresh[A-Za-z0-9_\-]*)=([^;,\s]*)',
+      caseSensitive: false);
+
+  /// Store the refresh cookie from a response, whatever its exact name.
+  /// Ignores the empty "delete me" cookie a logout sends.
+  static Future<void> captureRefreshCookie(Headers headers) async {
+    if (kIsWeb) return; // the browser keeps HttpOnly cookies itself
+    final values = headers.map['set-cookie'];
+    if (values == null) return;
+    for (final c in values) {
+      final m = _refreshCookieRe.firstMatch(c);
+      if (m == null) continue;
+      final name = m.group(1)!;
+      final value = m.group(2) ?? '';
+      if (value.isEmpty) continue;
+      await _storage.write(key: _refreshValueKey, value: value);
+      await _storage.write(key: _refreshNameKey, value: name);
+      return;
+    }
+  }
+
+  /// Why the last refresh failed — shown when a session ends, so a logout
+  /// is never a mystery again. Null after a successful refresh.
+  static String? lastRefreshError;
+
   // ── JWT Decode (mirrors web jwtUtils.js) ────────────────────────────────
   static Map<String, dynamic> decodeJwtPayload(String token) {
     try {
@@ -333,18 +376,8 @@ class _AuthInterceptor extends Interceptor {
     // (there the HttpOnly cookie is replayed automatically by
     // withCredentials), but on Android/iOS Dio has no cookie store at all, so
     // we persist it ourselves and replay it on /auth/refresh.
-    if (!kIsWeb) {
-      final cookies = response.headers.map['set-cookie'];
-      if (cookies != null) {
-        for (final c in cookies) {
-          final m = RegExp(r'refreshToken=([^;]+)').firstMatch(c);
-          if (m != null) {
-            await _storage.write(key: 'refresh_token', value: m.group(1));
-            break;
-          }
-        }
-      }
-    }
+    // Any refresh-named cookie, from any response (see captureRefreshCookie).
+    await ApiClient.captureRefreshCookie(response.headers);
     handler.next(response);
   }
 
@@ -427,13 +460,31 @@ class _AuthInterceptor extends Interceptor {
 
   /// Static so SessionManager can refresh proactively without going through a
   /// failed request first. Same call the 401 path makes.
-  static Future<String?> performRefresh() async {
+  static Future<String?>? _refreshInFlight;
+
+  /// Single-flight: every caller arriving while a refresh is running shares
+  /// that one call, so a single-use refresh cookie is never spent twice.
+  static Future<String?> performRefresh() {
+    final running = _refreshInFlight;
+    if (running != null) return running;
+    final f = _doRefresh();
+    _refreshInFlight = f;
+    f.whenComplete(() => _refreshInFlight = null).ignore();
+    return f;
+  }
+
+  static Future<String?> _doRefresh() async {
     final stored = await _storage.read(key: 'refresh_token');
+    final cookieName =
+        await _storage.read(key: 'refresh_cookie_name') ?? 'refreshToken';
 
     // On web the browser replays the HttpOnly cookie itself (withCredentials),
     // so an empty store is fine. On mobile, no captured cookie means refresh
     // is impossible — don't call the endpoint at all.
-    if (!kIsWeb && (stored == null || stored.isEmpty)) return null;
+    if (!kIsWeb && (stored == null || stored.isEmpty)) {
+      ApiClient.lastRefreshError = 'no refresh cookie was received at sign-in';
+      return null;
+    }
 
     final refreshDio = Dio(BaseOptions(
       baseUrl: ApiClient.authBaseUrl,
@@ -446,15 +497,39 @@ class _AuthInterceptor extends Interceptor {
     // branch scope instead of resetting to the home branch (web parity).
     final branchId = await _storage.read(key: 'branch_id');
 
-    final res = await refreshDio.post(
-      '/api/v1/auth/refresh',
-      data: const <String, dynamic>{},
-      options: Options(headers: {
-        if (!kIsWeb && stored != null) 'Cookie': 'refreshToken=$stored',
-        if (branchId != null) 'X-Branch-ID': branchId,
-      }),
-    );
-    return res.data?['data']?['accessToken'] as String?;
+    final Response res;
+    try {
+      res = await refreshDio.post(
+        '/api/v1/auth/refresh',
+        data: const <String, dynamic>{},
+        options: Options(headers: {
+          // Replayed under the name the server used when it set it.
+          if (!kIsWeb && stored != null) 'Cookie': '$cookieName=$stored',
+          if (branchId != null) 'X-Branch-ID': branchId,
+        }),
+      );
+    } on DioException catch (e) {
+      final d = e.response?.data;
+      final msg = d is Map ? d['message']?.toString() : null;
+      ApiClient.lastRefreshError = e.response == null
+          ? 'the refresh got no answer'
+          : 'refresh refused (${e.response?.statusCode}'
+              '${msg != null && msg.isNotEmpty ? ': $msg' : ''})';
+      rethrow;
+    }
+
+    // A refresh cookie ROTATED by this answer must replace the old one, or
+    // the next refresh replays a cookie the server has already retired.
+    await ApiClient.captureRefreshCookie(res.headers);
+    final data = res.data is Map ? res.data['data'] : null;
+    final bodyRefresh = data is Map ? data['refreshToken']?.toString() : null;
+    if (!kIsWeb && bodyRefresh != null && bodyRefresh.isNotEmpty) {
+      await _storage.write(key: 'refresh_token', value: bodyRefresh);
+    }
+
+    final token = data is Map ? data['accessToken'] as String? : null;
+    if (token != null && token.isNotEmpty) ApiClient.lastRefreshError = null;
+    return token;
   }
 
   /// Idempotent "the session is over" handler: latch, clear storage, redirect
@@ -466,6 +541,19 @@ class _AuthInterceptor extends Interceptor {
       await _storage.deleteAll();
     } catch (_) {}
     _redirectToLogin();
+    // Say WHY — a silent bounce to the login page looked like a random crash.
+    final why = ApiClient.lastRefreshError;
+    try {
+      Get.snackbar(
+        'Session expired',
+        why == null
+            ? 'Please sign in again.'
+            : 'Please sign in again. (Could not renew the session: $why.)',
+        snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 6),
+        margin: const EdgeInsets.all(16),
+      );
+    } catch (_) {}
   }
 
   // Never redirect while the user is already on /login.
