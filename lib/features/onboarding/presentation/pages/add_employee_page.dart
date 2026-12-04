@@ -882,12 +882,31 @@ class AddEmployeeController extends GetxController {
     return out;
   }
 
+  /// Addresses must be at least 15 characters once something is entered.
+  ///
+  /// A required-but-empty address is already flagged by the missing-field
+  /// check, so — like [incompleteNumbers] — this only judges a field that has
+  /// content, and a blank optional address stays fine.
+  List<String> get incompleteAddresses {
+    final out = <String>[];
+    void check(String label, String value) {
+      final v = value.trim();
+      if (v.isNotEmpty && v.length < 15)
+        out.add('$label must be at least 15 characters');
+    }
+
+    check('Permanent Address', permanentAddressController.text);
+    check('Current Address', currentAddressController.text);
+    return out;
+  }
+
   bool get canSubmit =>
       missingFields.isEmpty &&
       missingDocs.isEmpty &&
       !aadhaarConsentMissing &&
       !aadhaarBlocking &&
       incompleteNumbers.isEmpty &&
+      incompleteAddresses.isEmpty &&
       emailCheckState.value != 'TAKEN' &&
       phoneCheckState.value != 'TAKEN' &&
       !submitting.value;
@@ -1560,6 +1579,7 @@ class _MissingPanel extends StatelessWidget {
           fields: [
             ...ctrl.missingFields.map(labelForField),
             ...ctrl.incompleteNumbers,
+            ...ctrl.incompleteAddresses,
           ],
           docs: ctrl.missingDocs.map(labelForDoc).toList(),
           consentMissing: ctrl.aadhaarConsentMissing,
