@@ -47,6 +47,28 @@ class EmployeeApi {
     await _dio.post('/api/v1/employees/$employeeId/discard-creation');
   }
 
+  // ── Finalize, repeated on no answer (BRD §4.1 / ADR-082) ──────────────────
+  /// Finish is safe to repeat — the server never makes anything twice. So on
+  /// NO answer (timeout / no network) or a 5xx it is called again, at most 2
+  /// more times, after 1 s and then 3 s. A 4xx is a real answer and is thrown
+  /// straight away. Returns the whole response body, like
+  /// [finalizeEmployeeCreation].
+  Future<Map<String, dynamic>> finalizeEmployeeCreationWithRetry(
+    int employeeId,
+  ) async {
+    const waits = [Duration(seconds: 1), Duration(seconds: 3)];
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await finalizeEmployeeCreation(employeeId);
+      } on DioException catch (e) {
+        final code = e.response?.statusCode;
+        final retryable = e.response == null || (code != null && code >= 500);
+        if (!retryable || attempt >= waits.length) rethrow;
+        await Future.delayed(waits[attempt]);
+      }
+    }
+  }
+
   // ── Upload profile photo ──────────────────────────────────────────────────
   Future<Map<String, dynamic>> uploadProfilePicture(
     int employeeId,
@@ -104,10 +126,18 @@ class EmployeeApi {
   }
 
   // ── Aadhaar dedup check ───────────────────────────────────────────────────
-  Future<Map<String, dynamic>> checkAadhaar(String aadhaarNumber) async {
+  /// [creationAttemptKey] — the Add Employee form's attempt key. With it the
+  /// server never reports the form's OWN unfinished draft as a duplicate.
+  /// Optional, so every existing caller keeps working unchanged.
+  Future<Map<String, dynamic>> checkAadhaar(String aadhaarNumber,
+      {String? creationAttemptKey}) async {
     final res = await _dio.post(
       '/api/v1/employees/check-aadhaar',
-      data: {'aadhaarNumber': aadhaarNumber},
+      data: {
+        'aadhaarNumber': aadhaarNumber,
+        if (creationAttemptKey != null)
+          'creationAttemptKey': creationAttemptKey,
+      },
     );
     return res.data as Map<String, dynamic>;
   }
@@ -292,8 +322,37 @@ class EmployeeApi {
   }
 
   // ── Approve / Reject ──────────────────────────────────────────────────────
-  Future<void> approveOnboarding(int id) async {
-    await _dio.post('/api/v1/employees/$id/approve', data: {});
+  /// POST /api/v1/employees/{id}/approve
+  ///
+  /// Scope-driven approval: acts directly on the employee record, gated
+  /// server-side on `approval.act` + branch/client scope + segregation of
+  /// duties. Approval does NOT activate — it lands the hire in
+  /// PENDING_SALARY_SETUP.
+  ///
+  /// [overrides] mirrors the web portal exactly: every field is optional and
+  /// the endpoint binds the body as required=false, so an untouched approval
+  /// posts `{}` and keeps everything the supervisor captured. Recognised keys:
+  ///   joiningDate, branchId, clientCompanyId, departmentId, expectedVersion.
+  ///
+  /// Returns the response `data` so the caller can read the employeeCode the
+  /// approval issued. Throws on 409 when the hire changed since it was read.
+  Future<Map<String, dynamic>> approveOnboarding(int id,
+      [Map<String, dynamic>? overrides]) async {
+    final res = await _dio.post('/api/v1/employees/$id/approve',
+        data: overrides ?? <String, dynamic>{});
+    return (res.data?['data'] as Map<String, dynamic>?) ?? {};
+  }
+
+  /// Same call as [approveOnboarding], but returns the WHOLE answer so the
+  /// caller can show the server's `message` too:
+  ///   "Onboarding approved." | "Approved — but the login could not be
+  ///   created…" | "…no access role could be given…" | both.
+  /// The approval itself always stands — never retry it.
+  Future<Map<String, dynamic>> approveOnboardingWithMessage(int id,
+      [Map<String, dynamic>? overrides]) async {
+    final res = await _dio.post('/api/v1/employees/$id/approve',
+        data: overrides ?? <String, dynamic>{});
+    return (res.data as Map<String, dynamic>?) ?? {};
   }
 
   Future<void> rejectOnboarding(int id, String? reason) async {

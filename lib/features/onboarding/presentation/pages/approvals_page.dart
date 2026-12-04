@@ -279,23 +279,20 @@ class ApprovalsController extends GetxController {
 
   /// Approve an onboarding hire — POST /api/v1/employees/{id}/approve
   ///
-  /// On success the approved employee is opened in the edit page so the record
-  /// can be reviewed straight away. The id comes from the RESPONSE BODY
-  /// (data.employeeId), not from the id we posted to — the response is the
-  /// authoritative record, and reading it there means a backend that returns a
-  /// different id (a merged or re-issued record) still lands on the right
-  /// employee. The posted id is only a fallback for a response without one.
+  /// This is the quick path, straight from the queue. The considered path is
+  /// to tap the card, review the record in the edit page, and approve from the
+  /// bar at the top of it.
   Future<void> approve(int id) async {
     try {
       final res = await _dio.post('/api/v1/employees/$id/approve', data: {});
-
-      final data = res.data?['data'];
-      final raw = data is Map ? data['employeeId'] : null;
-      final approvedId =
-          raw is int ? raw : (int.tryParse(raw?.toString() ?? '') ?? id);
-      final approvedName =
-          (data is Map ? data['fullName']?.toString() : null) ?? '';
-
+      // The login is now made AFTER the approval is saved, so the approval
+      // always stands — but the login or the access role may not have been
+      // set up. The server's `message` says which (BRD §4.1 §8). Never retry.
+      final body = res.data is Map ? res.data as Map : const {};
+      final data = body['data'] is Map ? body['data'] as Map : const {};
+      final warn =
+          data['loginSetup'] == 'NOT_CREATED' || data['roleAssigned'] == false;
+      final serverMsg = body['message']?.toString().trim() ?? '';
       // Update local state
       final idx =
           _items.indexWhere((i) => i.id == id && i.type == 'Onboarding');
@@ -314,20 +311,15 @@ class ApprovalsController extends GetxController {
         );
       }
       Get.snackbar(
-          'Approved',
-          approvedName.isEmpty
-              ? 'Onboarding approved. Opening the record for review…'
-              : '$approvedName approved. Opening the record for review…',
-          backgroundColor: AppColors.success,
+          warn ? 'Approved — action needed' : 'Approved',
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Onboarding approved successfully.',
+          backgroundColor: warn ? AppColors.warning : AppColors.success,
           colorText: Colors.white,
           snackPosition: SnackPosition.BOTTOM,
+          duration: Duration(seconds: warn ? 7 : 3),
           margin: const EdgeInsets.all(16));
-
-      // Straight into the record so it can be checked and completed — a newly
-      // approved hire lands on PENDING_SALARY_SETUP and usually still needs
-      // details filling in. Pushed, not replaced, so Back returns to the queue.
-      Get.to(() => EmployeeEditPage(employeeId: approvedId),
-          transition: Transition.cupertino);
     } on DioException catch (e) {
       Get.snackbar('Error', ApiFailure.fromDioException(e).message,
           backgroundColor: AppColors.danger,
@@ -791,135 +783,156 @@ class _ApprovalCard extends StatelessWidget {
     final tc = _typeColors[item.employmentType] ??
         (t.surfaceVar, t.textSec, item.employmentType ?? '');
 
-    return Container(
-      decoration: BoxDecoration(
-          color: t.surface,
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: t.border),
-          boxShadow: t.cardShadow),
-      child: Column(children: [
-        // Header
-        Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(children: [
-              CircleAvatar(
-                  radius: 22,
-                  backgroundColor: AppColors.accentLight,
-                  child: Text(initials,
-                      style: AppTextStyles.headingSmall
-                          .copyWith(color: AppColors.accent, fontSize: 13))),
-              const SizedBox(width: 12),
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Row(children: [
-                      Expanded(
-                          child: Text(item.subject,
-                              style: AppTextStyles.bodyMedium.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: t.textPrimary))),
-                      StatusBadge(status: item.status),
-                    ]),
-                    const SizedBox(height: 5),
-                    Row(children: [
-                      _pill(item.type, t.surfaceVar, t.textPrimary, t.border),
-                      if (item.employmentType != null &&
-                          item.employmentType!.isNotEmpty) ...[
-                        const SizedBox(width: 6),
-                        _pill(tc.$3, tc.$1, tc.$2, null),
-                      ],
-                    ]),
-                  ])),
-            ])),
-        // Meta
-        Container(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-          decoration: BoxDecoration(
-              color: t.surfaceVar,
-              borderRadius: const BorderRadius.only(
-                  bottomLeft: Radius.circular(AppRadius.lg),
-                  bottomRight: Radius.circular(AppRadius.lg))),
-          child: Column(children: [
-            Row(children: [
-              _metaCell('YOUR ACTION', item.action, t),
-              _metaCell('SUBMITTED', item.submitted, t),
-              _metaCell('REASON', item.reason ?? '—', t),
-            ]),
-            if (item.client != null) ...[
-              const SizedBox(height: 8),
+    // Only an onboarding item has an employee record behind it. Leave and
+    // regularisation rows carry a request id, not an employeeId, so tapping
+    // those must stay inert.
+    final canOpen = item.type == 'Onboarding';
+
+    return GestureDetector(
+      onTap: canOpen ? () => _openRecord() : null,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        decoration: BoxDecoration(
+            color: t.surface,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            border: Border.all(color: t.border),
+            boxShadow: t.cardShadow),
+        child: Column(children: [
+          // Header
+          Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(children: [
+                CircleAvatar(
+                    radius: 22,
+                    backgroundColor: AppColors.accentLight,
+                    child: Text(initials,
+                        style: AppTextStyles.headingSmall
+                            .copyWith(color: AppColors.accent, fontSize: 13))),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Row(children: [
+                        Expanded(
+                            child: Text(item.subject,
+                                style: AppTextStyles.bodyMedium.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: t.textPrimary))),
+                        StatusBadge(status: item.status),
+                      ]),
+                      const SizedBox(height: 5),
+                      Row(children: [
+                        _pill(item.type, t.surfaceVar, t.textPrimary, t.border),
+                        if (item.employmentType != null &&
+                            item.employmentType!.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          _pill(tc.$3, tc.$1, tc.$2, null),
+                        ],
+                      ]),
+                    ])),
+              ])),
+          // Meta
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+            decoration: BoxDecoration(
+                color: t.surfaceVar,
+                borderRadius: const BorderRadius.only(
+                    bottomLeft: Radius.circular(AppRadius.lg),
+                    bottomRight: Radius.circular(AppRadius.lg))),
+            child: Column(children: [
               Row(children: [
-                Icon(Icons.business_outlined, size: 11, color: t.textTert),
-                const SizedBox(width: 4),
-                Text(item.client!,
-                    style: AppTextStyles.caption
-                        .copyWith(fontSize: 11, color: t.textSec)),
-                if (item.branch != null) ...[
-                  Text(' · ', style: AppTextStyles.caption),
-                  Icon(Icons.location_on_outlined, size: 11, color: t.textTert),
-                  const SizedBox(width: 2),
-                  Text(item.branch!,
+                _metaCell('YOUR ACTION', item.action, t),
+                _metaCell('SUBMITTED', item.submitted, t),
+                _metaCell('REASON', item.reason ?? '—', t),
+              ]),
+              if (item.client != null) ...[
+                const SizedBox(height: 8),
+                Row(children: [
+                  Icon(Icons.business_outlined, size: 11, color: t.textTert),
+                  const SizedBox(width: 4),
+                  Text(item.client!,
                       style: AppTextStyles.caption
                           .copyWith(fontSize: 11, color: t.textSec)),
-                ],
-              ]),
-            ],
-            if (item.status == 'PENDING') ...[
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(
-                    child: GestureDetector(
-                  onTap: () => _showRejectSheet(context),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: BoxDecoration(
-                        color: AppColors.dangerLight,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(
-                            color: AppColors.danger.withOpacity(0.3))),
-                    child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.close_rounded,
-                              color: AppColors.danger, size: 15),
-                          const SizedBox(width: 5),
-                          Text('Reject',
-                              style: AppTextStyles.bodySmall.copyWith(
-                                  color: AppColors.danger,
-                                  fontWeight: FontWeight.w600)),
-                        ]),
-                  ),
-                )),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: GestureDetector(
-                  onTap: () => ctrl.approveItem(item),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: BoxDecoration(
-                        color: AppColors.successLight,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(
-                            color: AppColors.success.withOpacity(0.3))),
-                    child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.check_rounded,
-                              color: AppColors.success, size: 15),
-                          const SizedBox(width: 5),
-                          Text('Approve',
-                              style: AppTextStyles.bodySmall.copyWith(
-                                  color: AppColors.success,
-                                  fontWeight: FontWeight.w600)),
-                        ]),
-                  ),
-                )),
-              ]),
-            ],
-          ]),
-        ),
-      ]),
+                  if (item.branch != null) ...[
+                    Text(' · ', style: AppTextStyles.caption),
+                    Icon(Icons.location_on_outlined,
+                        size: 11, color: t.textTert),
+                    const SizedBox(width: 2),
+                    Text(item.branch!,
+                        style: AppTextStyles.caption
+                            .copyWith(fontSize: 11, color: t.textSec)),
+                  ],
+                ]),
+              ],
+              if (item.status == 'PENDING') ...[
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                      child: GestureDetector(
+                    onTap: () => _showRejectSheet(context),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                          color: AppColors.dangerLight,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          border: Border.all(
+                              color: AppColors.danger.withOpacity(0.3))),
+                      child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.close_rounded,
+                                color: AppColors.danger, size: 15),
+                            const SizedBox(width: 5),
+                            Text('Reject',
+                                style: AppTextStyles.bodySmall.copyWith(
+                                    color: AppColors.danger,
+                                    fontWeight: FontWeight.w600)),
+                          ]),
+                    ),
+                  )),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: GestureDetector(
+                    onTap: () => ctrl.approveItem(item),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                          color: AppColors.successLight,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          border: Border.all(
+                              color: AppColors.success.withOpacity(0.3))),
+                      child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.check_rounded,
+                                color: AppColors.success, size: 15),
+                            const SizedBox(width: 5),
+                            Text('Approve',
+                                style: AppTextStyles.bodySmall.copyWith(
+                                    color: AppColors.success,
+                                    fontWeight: FontWeight.w600)),
+                          ]),
+                    ),
+                  )),
+                ]),
+              ],
+            ]),
+          ),
+        ]),
+      ),
     );
+  }
+
+  /// Open the employee's record for review. Approving happens there, from the
+  /// bar at the top — the queue's own buttons stay as the quick path.
+  ///
+  /// The queue refreshes on the way back, so a decision made inside the record
+  /// is reflected here without a manual pull-to-refresh.
+  Future<void> _openRecord() async {
+    await Get.to(() => EmployeeEditPage(employeeId: item.id),
+        transition: Transition.cupertino);
+    await ctrl.load();
   }
 
   Widget _pill(String label, Color bg, Color fg, Color? border) => Container(

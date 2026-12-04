@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +18,41 @@ import '../../domain/employee_models.dart';
 // Used only to refresh the Dashboard and Employees tabs after a create.
 import '../controllers/dashboard_controller.dart' show DashboardController;
 import 'employee_controller.dart' show EmployeeController;
+// Opens a hire the server says was already created (BRD §4.1 recovery).
+import 'employee_edit_page.dart' show EmployeeEditPage;
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CREATION-ATTEMPT HELPERS (BRD §4.1 "A failed save, and saving again", ADR-082)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+Map<String, dynamic>? _asMapOrNull(dynamic v) =>
+    v is Map ? Map<String, dynamic>.from(v) : null;
+
+/// A UTC timestamp from the server → "5:34 PM" in IST.
+String _istClock(dynamic iso) {
+  final t = DateTime.tryParse(iso?.toString() ?? '');
+  if (t == null) return '';
+  final ist = t.toUtc().add(const Duration(hours: 5, minutes: 30));
+  final h = ist.hour % 12 == 0 ? 12 : ist.hour % 12;
+  final m = ist.minute.toString().padLeft(2, '0');
+  return '$h:$m ${ist.hour < 12 ? 'AM' : 'PM'}';
+}
+
+/// The notice for an unfinished attempt, in the server's own wording. Used
+/// where the server sends the object without a ready-made message (the live
+/// checks); the save's 409 carries `message`, which is shown as-is.
+String unfinishedAttemptText(Map<String, dynamic> ua) {
+  final at = _istClock(ua['startedAt']);
+  final atPart = at.isEmpty ? '' : ' at $at';
+  if (ua['mine'] == true) {
+    return "You started adding this person$atPart and it didn't finish.";
+  }
+  final name = (ua['startedByName'] ?? '').toString().trim();
+  final by = _istClock(ua['clearsBy']);
+  return '${name.isEmpty ? 'Someone' : name} started adding this person'
+      "$atPart and hasn't finished."
+      '${by.isEmpty ? '' : ' It clears by itself by about $by.'}';
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // DATE HELPERS — display is DD-MM-YYYY; API payload is YYYY-MM-DD
@@ -93,6 +129,40 @@ class AddEmployeeController extends GetxController {
   final stepResults = <String, Map<String, dynamic>>{}.obs;
   final createdEmployeeId = Rxn<int>();
   final createdEmployee = Rxn<Map<String, dynamic>>();
+
+  // ── Creation attempt (BRD §4.1, ADR-082) ──────────────────────────────────
+  // One random key per attempt to add a person. Sent with the save and both
+  // live checks, so a retry REPLACES this form's own unfinished draft on the
+  // server instead of failing with "already exists", and the live checks
+  // never report the form's own draft as a duplicate.
+  //  • The same key is kept for every retry of the save.
+  //  • A new key is made only when the attempt has ENDED (finished, discarded
+  //    or cleared) — and only when the next save starts, never at finish (a
+  //    new key at once would make the live checks flag the hire just made).
+  //  • It is saved with the local draft, so it survives the app being killed.
+  String _attemptKey = _newAttemptKey();
+  bool _attemptEnded = false;
+
+  /// Set while a draft exists on the server that was saved but not finished
+  /// (finish failed or got no answer). Drives the "Cancel this hire" bar.
+  final unfinishedDraftId = Rxn<int>();
+  final discarding = false.obs;
+
+  // The unfinished draft holding a value, as the live checks report it.
+  final aadhaarUnfinished = Rxn<Map<String, dynamic>>();
+  final emailUnfinished = Rxn<Map<String, dynamic>>();
+  final phoneUnfinished = Rxn<Map<String, dynamic>>();
+
+  /// UUID v4 (max 64 chars — this is 36), without an extra package.
+  static String _newAttemptKey() {
+    final r = Random.secure();
+    final b = List<int>.generate(16, (_) => r.nextInt(256));
+    b[6] = (b[6] & 0x0f) | 0x40; // version 4
+    b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-'
+        '${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+  }
 
   // ── Live availability / dedup checks (fire as the user types) ─────────────
   // Aadhaar: IDLE | CHECKING | NONE | ACTIVE_DUPLICATE | PENDING_DUPLICATE
@@ -359,6 +429,14 @@ class AddEmployeeController extends GetxController {
   /// Populates the form from a decoded draft map. Only non-cascading fields are
   /// restored, so the Job Details reactive wiring is never fought.
   void _applyDraft(Map<String, dynamic> m) {
+    // The attempt key travels with the unsaved form (app killed/restarted), so
+    // saving again still replaces this form's own unfinished draft.
+    final attemptKey = m['creationAttemptKey'];
+    if (attemptKey is String &&
+        attemptKey.isNotEmpty &&
+        attemptKey.length <= 64) {
+      _attemptKey = attemptKey;
+    }
     _draftFields.forEach((key, controller) {
       final v = m[key];
       if (v is String) controller.text = v;
@@ -429,6 +507,7 @@ class AddEmployeeController extends GetxController {
       m['bankName'] = bankNameValue.value;
       m['familyMembers'] = familyMembers.toList();
       m['emergencyContacts'] = emergencyContacts.toList();
+      m['creationAttemptKey'] = _attemptKey;
       await _storage.write(key: _draftKey, value: jsonEncode(m));
     } catch (_) {
       // Best-effort — never block the UI on a failed write.
@@ -477,6 +556,16 @@ class AddEmployeeController extends GetxController {
     phoneCheckState.value = 'IDLE';
     ifscCheckState.value = 'IDLE';
     ifscDetails.value = null;
+
+    // A cleared form is a new attempt. Any draft already on the server stays
+    // until it is discarded or clears by itself; if the same person is
+    // entered again the save names it and offers to discard it.
+    _attemptKey = _newAttemptKey();
+    _attemptEnded = false;
+    unfinishedDraftId.value = null;
+    aadhaarUnfinished.value = null;
+    emailUnfinished.value = null;
+    phoneUnfinished.value = null;
 
     try {
       await _storage.delete(key: _draftKey);
@@ -558,16 +647,24 @@ class AddEmployeeController extends GetxController {
     if (v.length != 12) {
       aadhaarCheckState.value = 'IDLE';
       aadhaarExisting.value = null;
+      aadhaarUnfinished.value = null;
       return;
     }
     aadhaarCheckState.value = 'CHECKING';
     final seq = ++_aadhaarSeq;
     _aadhaarDebounce = Timer(const Duration(milliseconds: 500), () async {
       try {
-        final res = await _api.checkAadhaar(v);
+        final res = await _api.checkAadhaar(v, creationAttemptKey: _attemptKey);
         if (seq != _aadhaarSeq) return; // superseded
         final d = (res['data'] as Map<String, dynamic>?) ?? {};
-        if (d['exists'] != true) {
+        // New case: held by an unfinished draft, not an employee
+        // (`existing` null, `unfinishedAttempt` set).
+        final ua = _asMapOrNull(d['unfinishedAttempt']);
+        aadhaarUnfinished.value = ua;
+        if (d['collisionCase'] == 'UNFINISHED_ATTEMPT') {
+          aadhaarCheckState.value = 'UNFINISHED_ATTEMPT';
+          aadhaarExisting.value = null;
+        } else if (d['exists'] != true) {
           aadhaarCheckState.value = 'NONE';
           aadhaarExisting.value = null;
         } else {
@@ -587,16 +684,24 @@ class AddEmployeeController extends GetxController {
     final v = emailController.text.trim();
     if (v.isEmpty || !_emailRe.hasMatch(v)) {
       emailCheckState.value = 'IDLE'; // skip half-typed input
+      emailUnfinished.value = null;
       return;
     }
     emailCheckState.value = 'CHECKING';
     final seq = ++_emailSeq;
     _emailDebounce = Timer(const Duration(milliseconds: 500), () async {
       try {
-        final res = await _api.checkAvailability({'email': v});
+        final res = await _api
+            .checkAvailability({'email': v, 'creationAttemptKey': _attemptKey});
         if (seq != _emailSeq) return;
         final d = (res['data'] as Map<String, dynamic>?) ?? {};
-        emailCheckState.value = d['emailTaken'] == true ? 'TAKEN' : 'AVAILABLE';
+        // Held by an unfinished draft (not an employee) → its own notice,
+        // never "already in use".
+        final ua = _asMapOrNull(d['unfinishedAttempt']);
+        emailUnfinished.value = ua;
+        emailCheckState.value = ua != null
+            ? 'UNFINISHED'
+            : (d['emailTaken'] == true ? 'TAKEN' : 'AVAILABLE');
       } catch (_) {
         if (seq != _emailSeq) return;
         emailCheckState.value = 'ERROR';
@@ -609,16 +714,22 @@ class AddEmployeeController extends GetxController {
     final v = phoneController.text.trim();
     if (v.length != 10) {
       phoneCheckState.value = 'IDLE';
+      phoneUnfinished.value = null;
       return;
     }
     phoneCheckState.value = 'CHECKING';
     final seq = ++_phoneSeq;
     _phoneDebounce = Timer(const Duration(milliseconds: 500), () async {
       try {
-        final res = await _api.checkAvailability({'phone': v});
+        final res = await _api
+            .checkAvailability({'phone': v, 'creationAttemptKey': _attemptKey});
         if (seq != _phoneSeq) return;
         final d = (res['data'] as Map<String, dynamic>?) ?? {};
-        phoneCheckState.value = d['phoneTaken'] == true ? 'TAKEN' : 'AVAILABLE';
+        final ua = _asMapOrNull(d['unfinishedAttempt']);
+        phoneUnfinished.value = ua;
+        phoneCheckState.value = ua != null
+            ? 'UNFINISHED'
+            : (d['phoneTaken'] == true ? 'TAKEN' : 'AVAILABLE');
       } catch (_) {
         if (seq != _phoneSeq) return;
         phoneCheckState.value = 'ERROR';
@@ -955,6 +1066,15 @@ class AddEmployeeController extends GetxController {
     stepResults.clear();
     createdEmployeeId.value = null;
 
+    // The previous attempt ended (finished, discarded or cleared) → this save
+    // is a new attempt with a new key. Otherwise the SAME key is kept, so a
+    // retry replaces this form's own unfinished draft.
+    if (_attemptEnded) {
+      _attemptKey = _newAttemptKey();
+      _attemptEnded = false;
+      _saveDraftNow();
+    }
+
     final fullName = fullNameController.text.trim();
     final nameParts =
         fullName.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
@@ -965,7 +1085,8 @@ class AddEmployeeController extends GetxController {
     if (aadhaarController.text.trim().length == 12) {
       _setStep('aadhaar_check', 'Check Aadhaar', 'RUNNING');
       try {
-        await _api.checkAadhaar(aadhaarController.text.trim());
+        await _api.checkAadhaar(aadhaarController.text.trim(),
+            creationAttemptKey: _attemptKey);
         _setStep('aadhaar_check', 'Check Aadhaar', 'SUCCESS');
       } catch (e) {
         _setStep('aadhaar_check', 'Check Aadhaar', 'FAILED', error: _errMsg(e));
@@ -978,7 +1099,10 @@ class AddEmployeeController extends GetxController {
     if (phoneController.text.trim().isNotEmpty) {
       _setStep('phone_check', 'Check phone', 'RUNNING');
       try {
-        await _api.checkAvailability({'phone': phoneController.text.trim()});
+        await _api.checkAvailability({
+          'phone': phoneController.text.trim(),
+          'creationAttemptKey': _attemptKey,
+        });
         _setStep('phone_check', 'Check phone', 'SUCCESS');
       } catch (e) {
         _setStep('phone_check', 'Check phone', 'FAILED', error: _errMsg(e));
@@ -1064,6 +1188,8 @@ class AddEmployeeController extends GetxController {
             ? esicController.text.trim()
             : null,
         'initialRole': null,
+        // Same key for every retry of this save (BRD §4.1).
+        'creationAttemptKey': _attemptKey,
       };
       final res = await _api.createEmployee(payload);
       newId = res['data']?['employeeId'] ?? res['data']?['id'];
@@ -1077,9 +1203,14 @@ class AddEmployeeController extends GetxController {
         'status': res['data']?['status'],
       };
       _setStep('core', 'Create employee record', 'SUCCESS');
+      // Saved, not finished yet — Cancel is possible until finish succeeds.
+      // (A retry's 201 carries a NEW employeeId; newId above is always the
+      // one from this answer, used for every later step.)
+      unfinishedDraftId.value = newId;
     } catch (e) {
       _setStep('core', 'Create employee record', 'FAILED', error: _errMsg(e));
       submitting.value = false;
+      _handleSaveFailure(e);
       return; // fatal
     }
 
@@ -1107,6 +1238,7 @@ class AddEmployeeController extends GetxController {
         _setStep('bank', 'Add bank account', 'SUCCESS');
       } catch (e) {
         _setStep('bank', 'Add bank account', 'FAILED', error: _errMsg(e));
+        if (_draftGone(e)) return _onDraftCleared();
       }
     }
 
@@ -1130,6 +1262,7 @@ class AddEmployeeController extends GetxController {
         _setStep('photo', 'Upload profile photo', 'SUCCESS');
       } catch (e) {
         _setStep('photo', 'Upload profile photo', 'FAILED', error: _errMsg(e));
+        if (_draftGone(e)) return _onDraftCleared();
       }
     } else if (profilePicture.value != null) {
       // Fallback: try File.readAsBytes (works on mobile, may fail on web)
@@ -1139,11 +1272,13 @@ class AddEmployeeController extends GetxController {
         _setStep('photo', 'Upload profile photo', 'SUCCESS');
       } catch (e) {
         _setStep('photo', 'Upload profile photo', 'FAILED', error: _errMsg(e));
+        if (_draftGone(e)) return _onDraftCleared();
       }
     }
 
     // ── Step 6: Documents (use stored bytes for web compat) ────────────
     final allDocKeys = <String>{...documents.keys, ...documentBytes.keys};
+    final failedDocs = <String>[]; // for the sent-for-approval warning (§7)
     for (final key in allDocKeys) {
       final stepKey = 'doc_$key';
       _setStep(stepKey, 'Upload $key', 'RUNNING');
@@ -1177,64 +1312,119 @@ class AddEmployeeController extends GetxController {
         _setStep(stepKey, 'Upload $key', 'SUCCESS');
       } catch (e) {
         _setStep(stepKey, 'Upload $key', 'FAILED', error: _errMsg(e));
+        if (_draftGone(e)) return _onDraftCleared();
+        failedDocs.add(key);
       }
     }
 
     // ── Step 7: Emergency contacts ───────────────────────────────────────
+    var contactsNotSaved = 0; // for the sent-for-approval warning (§7)
     if (emergencyContacts.isNotEmpty) {
       _setStep('emergency',
           'Add ${emergencyContacts.length} emergency contact(s)', 'RUNNING');
+      var saved = 0;
       try {
         for (final contact in emergencyContacts) {
           await _api.addEmergencyContact(newId, contact);
+          saved++;
         }
         _setStep('emergency', 'Add emergency contacts', 'SUCCESS');
       } catch (e) {
         _setStep('emergency', 'Add emergency contacts', 'FAILED',
             error: _errMsg(e));
+        if (_draftGone(e)) return _onDraftCleared();
+        contactsNotSaved = emergencyContacts.length - saved;
       }
     }
 
     // ── Step 8: Family members ───────────────────────────────────────────
+    var familyNotSaved = 0; // for the sent-for-approval warning (§7)
     if (familyMembers.isNotEmpty) {
       _setStep(
           'family', 'Add ${familyMembers.length} family member(s)', 'RUNNING');
+      var saved = 0;
       try {
         for (final member in familyMembers) {
           await _api.addFamilyMember(newId, member);
+          saved++;
         }
         _setStep('family', 'Add family members', 'SUCCESS');
       } catch (e) {
         _setStep('family', 'Add family members', 'FAILED', error: _errMsg(e));
+        if (_draftGone(e)) return _onDraftCleared();
+        familyNotSaved = familyMembers.length - saved;
       }
     }
 
     // ── Step 9: Finalize (always attempt — backend validates) ──────────
     _setStep('finalize', 'Finalize employee creation', 'RUNNING');
+    var finalized = false;
     try {
-      final finRes = await _api.finalizeEmployeeCreation(newId);
+      // Repeated by itself on no answer / 5xx (1 s, then 3 s) — finish is
+      // safe to repeat and never makes anything twice.
+      final finRes = await _api.finalizeEmployeeCreationWithRetry(newId);
+      final fd = _asMapOrNull(finRes['data']) ?? const <String, dynamic>{};
       createdEmployee.value = {
         ...?createdEmployee.value,
         'employeeCode': finRes['data']?['employeeCode'] ??
             createdEmployee.value?['employeeCode'],
         'tempPassword': finRes['data']?['tempPassword'],
         'status': finRes['data']?['status'] ?? createdEmployee.value?['status'],
+        // New fields — optional: an older server sends neither, and then
+        // nothing extra is shown (key absent ≠ key present with null).
+        'loginSetupKnown': fd.containsKey('loginSetup'),
+        'loginSetup': fd['loginSetup'],
+        'roleAssigned': fd['roleAssigned'],
+        'finalizeMessage': finRes['message'],
       };
       _setStep('finalize', 'Finalize employee creation', 'SUCCESS');
+      finalized = true;
+      // The attempt has ended; the next save starts a new one (new key then).
+      _attemptEnded = true;
+      unfinishedDraftId.value = null;
     } catch (e) {
       _setStep('finalize', 'Finalize employee creation', 'FAILED',
           error: _errMsg(e));
+      if (_draftGone(e)) return _onDraftCleared();
     }
 
     submitting.value = false;
 
     // Employee created — the saved draft is no longer needed, so clear it so a
     // fresh Add Employee form starts blank next time.
-    if (createdEmployeeId.value != null) {
+    // Only once FINISH succeeded: a saved-but-unfinished hire keeps the form
+    // AND its attempt key on the phone, so saving again still replaces that
+    // same draft on the server (BRD §4.1 §1).
+    if (createdEmployeeId.value != null && finalized) {
       _draftDebounce?.cancel();
       try {
         await _storage.delete(key: _draftKey);
       } catch (_) {}
+    }
+
+    // A hire sent for approval whose OPTIONAL items failed (a family member,
+    // an emergency contact, an extra document) must not leave silently: warn
+    // and stay on this page (BRD §4.1 §7).
+    if (finalized) {
+      final sentForApproval =
+          createdEmployee.value?['loginSetup'] == 'AT_APPROVAL' ||
+              (createdEmployee.value?['status'] ?? '').toString() ==
+                  'PENDING_APPROVAL';
+      final requiredDocs = requiredDocKeys(employmentType.value).toSet();
+      final extraDocsFailed =
+          failedDocs.where((k) => !requiredDocs.contains(k)).toList();
+      final notSaved = <String>[
+        if (familyNotSaved > 0)
+          '$familyNotSaved family member${familyNotSaved == 1 ? '' : 's'}',
+        if (contactsNotSaved > 0)
+          '$contactsNotSaved emergency contact${contactsNotSaved == 1 ? '' : 's'}',
+        ...extraDocsFailed.map((k) => 'document $k'),
+      ];
+      if (sentForApproval && notSaved.isNotEmpty) {
+        _refreshDashboardAndList();
+        _showSentWithGaps(notSaved, newId);
+        return;
+      }
     }
 
     // The employee record exists now — refresh the Dashboard and Employees
@@ -1282,8 +1472,284 @@ class AddEmployeeController extends GetxController {
         employeeCode: createdEmployee.value?['employeeCode'] ?? '',
         tempPassword: createdEmployee.value?['tempPassword'],
         stepResults: Map.from(stepResults),
+        loginSetupKnown: createdEmployee.value?['loginSetupKnown'] == true,
+        loginSetup: createdEmployee.value?['loginSetup']?.toString(),
+        roleAssigned: createdEmployee.value?['roleAssigned'] is bool
+            ? createdEmployee.value!['roleAssigned'] as bool
+            : null,
+        finalizeMessage: createdEmployee.value?['finalizeMessage']?.toString(),
       ),
     );
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // RECOVERY AFTER A FAILED SAVE (BRD §4.1, ADR-082)
+  // ═════════════════════════════════════════════════════════════════════════
+
+  /// 404 / 403 for the draft's id on a step after the save = the draft was
+  /// cleared (15 minutes without activity).
+  bool _draftGone(Object e) {
+    if (e is! DioException) return false;
+    final code = e.response?.statusCode;
+    return code == 404 || code == 403;
+  }
+
+  /// Stop the remaining steps and send the user back to Save, which will run
+  /// as a NEW attempt (new key) and redo every step.
+  Future<void> _onDraftCleared() async {
+    submitting.value = false;
+    unfinishedDraftId.value = null;
+    createdEmployeeId.value = null;
+    _attemptEnded = true;
+    _showNotice(
+      title: 'Attempt cleared',
+      message: 'This attempt was cleared after 15 minutes without activity '
+          '— Save again.',
+      color: AppColors.warning,
+    );
+  }
+
+  /// The save's answers (§2), and every other failure of the save shown with
+  /// the server's own message — e.g. {"status":"ERROR","message":"Missing
+  /// required information for employment type CONTRACT: Designation"}.
+  void _handleSaveFailure(Object e) {
+    if (e is! DioException) {
+      _showSaveError(e.toString());
+      return;
+    }
+    if (e.type == DioExceptionType.cancel) return;
+    if (e.response == null) {
+      // Keep the form AND the key — pressing Create again replaces this
+      // attempt's draft if the first save did land.
+      _showNotice(
+        title: 'No answer',
+        message: 'The save got no answer. Check the connection and press '
+            'Create Employee again — nothing is saved twice.',
+        color: AppColors.warning,
+      );
+      return;
+    }
+    final body = e.response?.data;
+    final data = body is Map ? _asMapOrNull(body['data']) : null;
+    final msg = body is Map ? body['message']?.toString() : null;
+    if (e.response?.statusCode == 409) {
+      final already = _asMapOrNull(data?['alreadyCreated']);
+      if (already != null) {
+        // This form's earlier attempt finished but its reply was lost.
+        _attemptEnded = true;
+        unfinishedDraftId.value = null;
+        _showAlreadyCreated(already);
+        return;
+      }
+      final ua = _asMapOrNull(data?['unfinishedAttempt']);
+      if (ua != null) {
+        _showUnfinishedAttempt(ua, msg, fromSave: true);
+        return;
+      }
+    }
+    // Anything else (400 validation, 409 duplicate of a finished employee,
+    // 403, 5xx…): the server's message, falling back to the app's usual text.
+    _showSaveError((msg != null && msg.trim().isNotEmpty) ? msg : _errMsg(e));
+  }
+
+  void _showSaveError(String message) {
+    _showNotice(
+      title: 'Employee not created',
+      message: message,
+      color: AppColors.danger,
+    );
+  }
+
+  /// "You started adding this person…" / "RAVI SHARMA started adding…".
+  void _showUnfinishedAttempt(Map<String, dynamic> ua, String? serverMessage,
+      {required bool fromSave}) {
+    final id = ua['employeeId'] is int
+        ? ua['employeeId'] as int
+        : int.tryParse(ua['employeeId']?.toString() ?? '');
+    final mine = ua['mine'] == true;
+    final canDiscard = mine || ua['canDiscard'] == true;
+    final text = (serverMessage != null && serverMessage.trim().isNotEmpty)
+        ? serverMessage
+        : unfinishedAttemptText(ua);
+    _showNotice(
+      title: 'Unfinished attempt',
+      message: text,
+      color: AppColors.warning,
+      action: (id != null && canDiscard)
+          ? (mine && fromSave ? 'Discard it and save again' : 'Discard it')
+          : null,
+      onAction: id == null
+          ? null
+          : () async {
+              final ok = await discardAttempt(id);
+              if (!ok) return;
+              if (mine && fromSave) {
+                submit(); // save again
+              } else {
+                _recheckLive();
+              }
+            },
+    );
+  }
+
+  /// "This employee was already created." — opens it.
+  void _showAlreadyCreated(Map<String, dynamic> ac) {
+    final id = ac['employeeId'] is int
+        ? ac['employeeId'] as int
+        : int.tryParse(ac['employeeId']?.toString() ?? '');
+    final awaiting = ac['awaitingApproval'] == true;
+    _showNotice(
+      title: 'Already created',
+      message: 'This employee was already created.'
+          '${awaiting ? ' It is waiting for approval.' : ''}',
+      color: AppColors.info,
+      action: id == null ? null : 'Open employee',
+      onAction: id == null
+          ? null
+          : () async {
+              _refreshDashboardAndList();
+              Get.to(() => EmployeeEditPage(employeeId: id),
+                  transition: Transition.cupertino);
+            },
+    );
+  }
+
+  /// Discard an unfinished draft (§6). Handles every answer and returns true
+  /// only when the server confirmed the discard.
+  Future<bool> discardAttempt(int id) async {
+    if (discarding.value) return false;
+    discarding.value = true;
+    try {
+      await _api.discardEmployeeCreation(id);
+      if (unfinishedDraftId.value == id) {
+        // It was THIS form's attempt → it has ended; next save = new key.
+        unfinishedDraftId.value = null;
+        createdEmployeeId.value = null;
+        _attemptEnded = true;
+      }
+      Get.snackbar(
+          'Cancelled', 'Employee creation cancelled — nothing was saved.',
+          backgroundColor: AppColors.success,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.BOTTOM,
+          margin: const EdgeInsets.all(16));
+      return true;
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      final body = e.response?.data;
+      final data = body is Map ? _asMapOrNull(body['data']) : null;
+      final already = _asMapOrNull(data?['alreadyCreated']);
+      if (code == 409 && already != null) {
+        // Never "cancelled" — it was finished.
+        if (unfinishedDraftId.value == id) {
+          unfinishedDraftId.value = null;
+          _attemptEnded = true;
+        }
+        _showAlreadyCreated(already);
+      } else if (code == 403) {
+        _showNotice(
+          title: 'Not allowed',
+          message: 'Only the person who started adding this employee, or a '
+              'Tenant Admin, can discard it.',
+          color: AppColors.danger,
+        );
+      } else if (e.response == null) {
+        _showNotice(
+          title: 'No answer',
+          message: 'The cancel got no answer. If the employee was saved they '
+              'are in the list; an unfinished attempt clears by itself in '
+              'about 20 minutes.',
+          color: AppColors.warning,
+        );
+      } else {
+        _showNotice(
+            title: 'Could not cancel',
+            message: _errMsg(e),
+            color: AppColors.danger);
+      }
+      return false;
+    } finally {
+      discarding.value = false;
+    }
+  }
+
+  /// Cancel this form's saved-but-unfinished hire (the footer bar).
+  Future<void> cancelUnfinished() async {
+    final id = unfinishedDraftId.value;
+    if (id == null) return;
+    final ok = await Get.dialog<bool>(AlertDialog(
+      title: const Text('Cancel this hire?'),
+      content: const Text(
+          'The hire was saved but not finished. Cancelling removes it — '
+          'the form stays filled in, so you can save again.'),
+      actions: [
+        TextButton(
+            onPressed: () => Get.back(result: false),
+            child: const Text('Keep')),
+        TextButton(
+            onPressed: () => Get.back(result: true),
+            child: const Text('Cancel hire',
+                style: TextStyle(color: AppColors.danger))),
+      ],
+    ));
+    if (ok == true) await discardAttempt(id);
+  }
+
+  /// Discard from a live-check notice, then check the fields again.
+  Future<void> discardFromCheck(Map<String, dynamic> ua) async {
+    final id = ua['employeeId'] is int
+        ? ua['employeeId'] as int
+        : int.tryParse(ua['employeeId']?.toString() ?? '');
+    if (id == null) return;
+    if (await discardAttempt(id)) _recheckLive();
+  }
+
+  void _recheckLive() {
+    _onAadhaarChanged();
+    _onEmailChanged();
+    _onPhoneChanged();
+  }
+
+  /// §7 — sent for approval, but optional items were not saved. Stays here.
+  void _showSentWithGaps(List<String> notSaved, int id) {
+    _showNotice(
+      title: 'Sent for approval',
+      message: 'Sent for approval, but these were not saved: '
+          '${notSaved.join(', ')} — add them from the hire\'s page before it '
+          'is approved.',
+      color: AppColors.warning,
+      action: "Open the hire's page",
+      onAction: () async => Get.to(() => EmployeeEditPage(employeeId: id),
+          transition: Transition.cupertino),
+    );
+  }
+
+  void _showNotice({
+    required String title,
+    required String message,
+    required Color color,
+    String? action,
+    Future<void> Function()? onAction,
+  }) {
+    Get.dialog(AlertDialog(
+      title: Row(children: [
+        Icon(Icons.info_outline_rounded, color: color, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Text(title)),
+      ]),
+      content: Text(message),
+      actions: [
+        TextButton(onPressed: () => Get.back(), child: const Text('OK')),
+        if (action != null && onAction != null)
+          TextButton(
+            onPressed: () {
+              Get.back();
+              onAction();
+            },
+            child: Text(action, style: TextStyle(color: color)),
+          ),
+      ],
+    ));
   }
 }
 
@@ -1496,20 +1962,91 @@ class AddEmployeePage extends StatelessWidget {
         color: AppColors.surface,
         border: Border(top: BorderSide(color: AppColors.border)),
       ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        // A hire saved on the server but not finished (finish failed or got
+        // no answer) can be cancelled from here (BRD §4.1 §6).
+        Obx(() {
+          if (ctrl.unfinishedDraftId.value == null || ctrl.submitting.value) {
+            return const SizedBox.shrink();
+          }
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+            decoration: BoxDecoration(
+              color: AppColors.warningLight,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            child: Row(children: [
+              const Icon(Icons.hourglass_top_rounded,
+                  size: 16, color: AppColors.warning),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('Saved but not finished',
+                    style: AppTextStyles.caption.copyWith(
+                        color: AppColors.warning, fontWeight: FontWeight.w600)),
+              ),
+              TextButton(
+                onPressed: ctrl.discarding.value ? null : ctrl.cancelUnfinished,
+                child: Text(
+                    ctrl.discarding.value ? 'Cancelling…' : 'Cancel this hire',
+                    style: AppTextStyles.caption.copyWith(
+                        color: AppColors.danger, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          );
+        }),
+        Row(children: [
+          AppButton(
+              label: 'Cancel',
+              variant: AppButtonVariant.ghost,
+              onPressed: () => _goToDashboard(context)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Obx(() => AppButton(
+                  label:
+                      ctrl.submitting.value ? 'Creating…' : 'Create Employee',
+                  loading: ctrl.submitting.value,
+                  onPressed: ctrl.canSubmit ? ctrl.submit : null,
+                  fullWidth: true,
+                )),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+// ── Unfinished-attempt notice (live checks, BRD §4.1 §3) ─────────────────────
+class _UnfinishedAttemptNotice extends StatelessWidget {
+  final AddEmployeeController ctrl;
+  final Map<String, dynamic> attempt;
+  const _UnfinishedAttemptNotice({required this.ctrl, required this.attempt});
+
+  @override
+  Widget build(BuildContext context) {
+    final canDiscard = attempt['mine'] == true || attempt['canDiscard'] == true;
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: AppColors.warningLight,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
       child: Row(children: [
-        AppButton(
-            label: 'Cancel',
-            variant: AppButtonVariant.ghost,
-            onPressed: () => _goToDashboard(context)),
-        const SizedBox(width: 10),
         Expanded(
-          child: Obx(() => AppButton(
-                label: ctrl.submitting.value ? 'Creating…' : 'Create Employee',
-                loading: ctrl.submitting.value,
-                onPressed: ctrl.canSubmit ? ctrl.submit : null,
-                fullWidth: true,
-              )),
+          child: Text(unfinishedAttemptText(attempt),
+              style:
+                  AppTextStyles.caption.copyWith(color: AppColors.textPrimary)),
         ),
+        if (canDiscard)
+          Obx(() => TextButton(
+                onPressed: ctrl.discarding.value
+                    ? null
+                    : () => ctrl.discardFromCheck(attempt),
+                child: Text('Discard it',
+                    style: AppTextStyles.caption.copyWith(
+                        color: AppColors.danger, fontWeight: FontWeight.w600)),
+              )),
       ]),
     );
   }
@@ -1929,12 +2466,18 @@ class _IdentitySection extends StatelessWidget {
           color = AppColors.warning;
           msg = 'Matches an archived employee record';
           break;
+        case 'UNFINISHED_ATTEMPT':
+          // Held by an unfinished draft, not by an employee (BRD §4.1).
+          icon = Icons.hourglass_top_rounded;
+          color = AppColors.warning;
+          msg = 'In an unfinished attempt';
+          break;
         default: // ERROR
           icon = Icons.info_outline_rounded;
           color = AppColors.textTertiary;
           msg = "Couldn't verify now — will re-check at submit";
       }
-      return Padding(
+      final row = Padding(
         padding: const EdgeInsets.only(top: 8, left: 4),
         child: Row(children: [
           spin
@@ -1952,6 +2495,14 @@ class _IdentitySection extends StatelessWidget {
                       .copyWith(color: color, fontWeight: FontWeight.w500))),
         ]),
       );
+      final ua = ctrl.aadhaarUnfinished.value;
+      if (state == 'UNFINISHED_ATTEMPT' && ua != null) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          row,
+          _UnfinishedAttemptNotice(ctrl: ctrl, attempt: ua),
+        ]);
+      }
+      return row;
     });
   }
 
@@ -2138,6 +2689,12 @@ class _PersonalInfoSection extends StatelessWidget {
         color = AppColors.danger;
         msg = takenMsg;
         break;
+      case 'UNFINISHED':
+        // Held by an unfinished draft — not "already in use" (BRD §4.1).
+        icon = Icons.hourglass_top_rounded;
+        color = AppColors.warning;
+        msg = 'In an unfinished attempt';
+        break;
       default: // ERROR
         icon = Icons.info_outline_rounded;
         color = AppColors.textTertiary;
@@ -2206,6 +2763,10 @@ class _PersonalInfoSection extends StatelessWidget {
         // Live availability (reads inside the section's outer Obx).
         _availRow(ctrl.emailCheckState.value, 'Email is available',
             'Email already in use'),
+        if (ctrl.emailCheckState.value == 'UNFINISHED' &&
+            ctrl.emailUnfinished.value != null)
+          _UnfinishedAttemptNotice(
+              ctrl: ctrl, attempt: ctrl.emailUnfinished.value!),
         const SizedBox(height: 12),
         AppTextField(
             label: 'Phone Number',
@@ -2220,6 +2781,10 @@ class _PersonalInfoSection extends StatelessWidget {
             onChanged: (_) => ctrl.recomputeMissing()),
         _availRow(ctrl.phoneCheckState.value, 'Phone is available',
             'Phone already in use'),
+        if (ctrl.phoneCheckState.value == 'UNFINISHED' &&
+            ctrl.phoneUnfinished.value != null)
+          _UnfinishedAttemptNotice(
+              ctrl: ctrl, attempt: ctrl.phoneUnfinished.value!),
         const SizedBox(height: 12),
         AppTextField(
             label: 'Second Mobile',
@@ -2888,11 +3453,63 @@ class _SuccessSheet extends StatelessWidget {
   final String employeeCode;
   final String? tempPassword;
   final Map<String, Map<String, dynamic>> stepResults;
+  // Finish's new fields (BRD §4.1 §5). loginSetupKnown is false against an
+  // older server that doesn't send loginSetup — then nothing extra shows.
+  final bool loginSetupKnown;
+  final String? loginSetup;
+  final bool? roleAssigned;
+  final String? finalizeMessage;
   const _SuccessSheet(
       {required this.name,
       required this.employeeCode,
       this.tempPassword,
-      required this.stepResults});
+      required this.stepResults,
+      this.loginSetupKnown = false,
+      this.loginSetup,
+      this.roleAssigned,
+      this.finalizeMessage});
+
+  /// The login line for `loginSetup` — null when nothing extra is needed.
+  String? get _loginNote {
+    if (!loginSetupKnown) return null;
+    switch (loginSetup) {
+      case 'CREATED':
+        return null; // the one-time password below, as today
+      case 'ALREADY_EXISTED':
+        return 'The login exists, but its one-time password cannot be shown '
+            'again. Reset it from Settings → Users.';
+      case 'NOT_CREATED':
+        return 'The login could not be created. Create it from Settings → '
+            'Users → Generate Login.';
+      case 'AT_APPROVAL':
+        final m = finalizeMessage?.trim() ?? '';
+        return m.isNotEmpty
+            ? m
+            : 'Sent for approval. The employee code is given when the '
+                'onboarding is approved.';
+      default: // null
+        return 'The login could not be checked just now. See Settings → Users.';
+    }
+  }
+
+  Widget _note(String text, Color color, Color bg, IconData icon) {
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(color: color.withOpacity(0.3))),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: color, size: 18),
+        const SizedBox(width: 8),
+        Expanded(
+            child: Text(text,
+                style: AppTextStyles.caption
+                    .copyWith(color: AppColors.textPrimary))),
+      ]),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2982,6 +3599,24 @@ class _SuccessSheet extends StatelessWidget {
               ]),
             ),
           ],
+          if (_loginNote != null)
+            _note(
+                _loginNote!,
+                loginSetup == 'AT_APPROVAL'
+                    ? AppColors.info
+                    : AppColors.warning,
+                loginSetup == 'AT_APPROVAL'
+                    ? AppColors.infoLight
+                    : AppColors.warningLight,
+                loginSetup == 'AT_APPROVAL'
+                    ? Icons.hourglass_top_rounded
+                    : Icons.key_off_rounded),
+          if (roleAssigned == false)
+            _note(
+                'No access role could be given. Give one in the Access editor.',
+                AppColors.warning,
+                AppColors.warningLight,
+                Icons.admin_panel_settings_outlined),
           // Step results — the whole sheet scrolls, so no inner height cap.
           if (stepResults.isNotEmpty) ...[
             const SizedBox(height: 16),
@@ -3344,14 +3979,20 @@ class _FamilyMembersSection extends StatelessWidget {
                 final phone = phoneCtrl.text.trim();
                 final aadhaar = aadhaarCtrl.text.trim();
                 // DOB, phone and Aadhaar are now mandatory (alongside name +
-                // relationship).
-                if (nameCtrl.text.trim().isEmpty ||
-                    relationship.value.isEmpty ||
-                    dobDisplay.isEmpty ||
-                    phone.isEmpty ||
-                    aadhaar.isEmpty) {
+                // relationship). The message names exactly what is empty —
+                // it used to list all five every time, which hid the one
+                // field actually missing (usually the Relationship dropdown
+                // or the DOB, both scrolled out of view at the top).
+                final missing = <String>[
+                  if (relationship.value.isEmpty) 'Relationship',
+                  if (nameCtrl.text.trim().isEmpty) 'Full Name',
+                  if (dobDisplay.isEmpty) 'Date of Birth',
+                  if (phone.isEmpty) 'Phone',
+                  if (aadhaar.isEmpty) 'Aadhaar Number',
+                ];
+                if (missing.isNotEmpty) {
                   Get.snackbar('Missing',
-                      'Name, relationship, date of birth, phone and Aadhaar are required',
+                      'Please fill: ${missing.join(', ')} (at the top of this form)',
                       backgroundColor: AppColors.warning,
                       colorText: Colors.white,
                       snackPosition: SnackPosition.BOTTOM,

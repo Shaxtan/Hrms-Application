@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../shared/widgets/shared_widgets.dart';
 import '../../../../shared/widgets/auth_image.dart';
 import '../../data/employee_api.dart';
+// Branch / Department / ClientCompany for the approval dialog's dropdowns.
+import '../../domain/employee_models.dart';
 import 'employee_controller.dart';
 
 class EmployeeEditPage extends StatefulWidget {
@@ -19,6 +22,37 @@ class EmployeeEditPage extends StatefulWidget {
 class _EmployeeEditPageState extends State<EmployeeEditPage> {
   final _api = EmployeeApi();
   bool _loading = true, _saving = false, _editing = false;
+
+  // ── Onboarding approval (mirrors the portal's EmployeeDetailPage) ─────────
+  // A reviewer opens the record from the employee list or the approvals queue,
+  // reads it, then decides here — the same place the portal puts it.
+  bool _deciding = false;
+  final _permissions = <String>{};
+  int? _currentEmployeeId;
+
+  bool get _canApprove => _permissions.contains('approval.act');
+
+  /// The portal's gate: `employee.status === 'PENDING_APPROVAL'`.
+  ///
+  /// PENDING_ONBOARDING is accepted too, purely defensively — the backend
+  /// re-validates on every approve, so a status this doesn't recognise costs a
+  /// rejected call, never a wrong decision.
+  bool get _awaitingApproval {
+    final s = _status.toUpperCase();
+    return s == 'PENDING_APPROVAL' || s == 'PENDING_ONBOARDING';
+  }
+
+  /// Segregation of duties — whoever raised the onboarding cannot approve it.
+  /// The backend blocks self-approval as well; this just stops offering it.
+  bool get _isRequester {
+    final createdBy = _data['createdBy'];
+    return createdBy != null &&
+        _currentEmployeeId != null &&
+        createdBy.toString() == _currentEmployeeId.toString();
+  }
+
+  bool get _showDecisionBar =>
+      _awaitingApproval && _canApprove && !_isRequester;
   String? _error;
   Map<String, dynamic> _data = {};
   List<dynamic> _family = [], _emergency = [], _bank = [], _documents = [];
@@ -164,6 +198,20 @@ class _EmployeeEditPageState extends State<EmployeeEditPage> {
       try {
         _documents = await _api.getEmployeeDocuments(widget.employeeId);
       } catch (_) {}
+      // Best-effort, same as the approvals queue: if bootstrap can't be read
+      // we assume no approval rights and simply don't offer the decision.
+      try {
+        final b = await _api.getBootstrap();
+        final list = (b['permissions'] as List?) ?? const [];
+        _permissions
+          ..clear()
+          ..addAll(list.map((e) => e.toString()));
+        // Needed for the segregation-of-duties check below.
+        final me = b['employeeId'] ?? b['employee']?['employeeId'];
+        _currentEmployeeId =
+            me is int ? me : int.tryParse(me?.toString() ?? '');
+      } catch (_) {}
+      _currentEmployeeId ??= await _readStoredEmployeeId();
       setState(() => _loading = false);
     } on DioException catch (e) {
       setState(() {
@@ -390,6 +438,12 @@ class _EmployeeEditPageState extends State<EmployeeEditPage> {
         // ── Compact Header ──
         _headerCard(),
 
+        // ── Onboarding decision bar ──
+        // Sits directly under the header, above the sections, so it is the
+        // first thing a reviewer sees and the last thing they act on after
+        // scrolling the record.
+        if (_showDecisionBar) _approvalBar(),
+
         // ── Sidebar + Content ──
         Expanded(
           child: Row(
@@ -548,6 +602,218 @@ class _EmployeeEditPageState extends State<EmployeeEditPage> {
         ),
       ]),
     );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ONBOARDING DECISION — approve / reject from inside the record
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  Widget _approvalBar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: AppColors.warningLight,
+        border: Border(bottom: BorderSide(color: t.border.withOpacity(0.5))),
+      ),
+      child: Row(children: [
+        const Icon(Icons.pending_actions_rounded,
+            color: AppColors.warning, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Awaiting your approval',
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.warning, fontWeight: FontWeight.w700)),
+              Text('Review the sections below, then decide.',
+                  style:
+                      AppTextStyles.caption.copyWith(color: AppColors.warning)),
+            ],
+          ),
+        ),
+        if (_deciding)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2)),
+          )
+        else ...[
+          _decisionButton(
+            label: 'Reject',
+            icon: Icons.close_rounded,
+            fg: AppColors.danger,
+            bg: AppColors.dangerLight,
+            onTap: () => _openDecision(reject: true),
+          ),
+          const SizedBox(width: 8),
+          _decisionButton(
+            label: 'Approve',
+            icon: Icons.check_rounded,
+            fg: AppColors.success,
+            bg: AppColors.successLight,
+            onTap: () => _openDecision(reject: false),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _decisionButton({
+    required String label,
+    required IconData icon,
+    required Color fg,
+    required Color bg,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(color: fg.withOpacity(0.35))),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, color: fg, size: 15),
+          const SizedBox(width: 5),
+          Text(label,
+              style: AppTextStyles.bodySmall
+                  .copyWith(color: fg, fontWeight: FontWeight.w600)),
+        ]),
+      ),
+    );
+  }
+
+  /// Open the approve / reject dialog, then act on the result.
+  ///
+  /// Mirrors the portal's OnboardingApprovalModal: approving is the moment the
+  /// final joining date and placement are settled, so the approver may correct
+  /// both here. Every override is optional — an untouched approval posts `{}`
+  /// and the backend keeps exactly what the supervisor captured.
+  Future<void> _openDecision({required bool reject}) async {
+    if (_deciding) return;
+
+    final result = await showModalBottomSheet<_DecisionResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _OnboardingDecisionSheet(
+        api: _api,
+        reject: reject,
+        employeeName: _fullName,
+        capturedJoiningDate: (_data['joiningDate'] ?? '').toString(),
+        capturedBranchId: _asInt(_data['branchId']),
+        capturedDepartmentId: _asInt(_data['departmentId']),
+      ),
+    );
+    if (result == null || !mounted) return;
+
+    setState(() => _deciding = true);
+    try {
+      if (reject) {
+        await _api.rejectOnboarding(widget.employeeId, result.reason);
+        if (!mounted) return;
+        await _fetchAll();
+        if (!mounted) return;
+        setState(() => _deciding = false);
+        _afterDecision('Rejected', 'Onboarding rejected.', AppColors.danger);
+      } else {
+        // ADR-052: the version shown travels with the decision; the server
+        // refuses (409) one the hire no longer has, so an approval is always
+        // of what the approver actually read.
+        final version = _asInt(_data['version']);
+        final body =
+            await _api.approveOnboardingWithMessage(widget.employeeId, {
+          ...result.overrides,
+          if (version != null) 'expectedVersion': version,
+        });
+        final data = (body['data'] as Map<String, dynamic>?) ?? {};
+        if (!mounted) return;
+        await _fetchAll();
+        if (!mounted) return;
+        setState(() => _deciding = false);
+
+        final code = (data['employeeCode'] ?? '').toString();
+        // The approval always stands; the login / access role may not have
+        // been set up. Then the server's message says what to do — shown as
+        // a warning, and the approval is never retried (BRD §4.1 §8).
+        final warn = data['loginSetup'] == 'NOT_CREATED' ||
+            data['roleAssigned'] == false;
+        final serverMsg = body['message']?.toString().trim() ?? '';
+        if (warn) {
+          _afterDecision(
+              'Approved — action needed',
+              serverMsg.isNotEmpty
+                  ? serverMsg
+                  : 'Approved — but the login or the access role could not be '
+                      'set up. Check Settings → Users and the Access editor.',
+              AppColors.warning);
+        } else {
+          _afterDecision(
+              'Approved',
+              code.isEmpty
+                  ? 'Onboarding approved — the employee is now pending salary setup.'
+                  : 'Onboarding approved — employee code $code. The employee is now pending salary setup.',
+              AppColors.success);
+        }
+      }
+    } on DioException catch (e) {
+      if (!mounted) return;
+      setState(() => _deciding = false);
+      final msg = (e.response?.data is Map
+              ? e.response?.data['message']?.toString()
+              : null) ??
+          ApiFailure.fromDioException(e).message;
+
+      if (e.response?.statusCode == 409) {
+        // The hire changed after this page was read — reload so the approver
+        // reviews the new state before deciding again.
+        await _fetchAll();
+        Get.snackbar('Review again', msg,
+            backgroundColor: AppColors.warning,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.BOTTOM,
+            duration: const Duration(seconds: 5),
+            margin: const EdgeInsets.all(16));
+        return;
+      }
+      // 403 (out of scope / segregation of duties), 422 (placement, missing
+      // documents) and everything else surface the backend's own message.
+      Get.snackbar(reject ? 'Could not reject' : 'Could not approve', msg,
+          backgroundColor: AppColors.danger,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.BOTTOM,
+          duration: const Duration(seconds: 5),
+          margin: const EdgeInsets.all(16));
+    }
+  }
+
+  void _afterDecision(String title, String message, Color colour) {
+    if (Get.isRegistered<EmployeeController>()) {
+      Get.find<EmployeeController>().fetchEmployees();
+    }
+    Get.snackbar(title, message,
+        backgroundColor: colour,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 4),
+        margin: const EdgeInsets.all(16));
+  }
+
+  static int? _asInt(dynamic v) =>
+      v is int ? v : int.tryParse(v?.toString() ?? '');
+
+  Future<int?> _readStoredEmployeeId() async {
+    try {
+      final raw = await const FlutterSecureStorage().read(key: 'employee_id');
+      return int.tryParse(raw ?? '');
+    } catch (_) {
+      return null;
+    }
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -1121,5 +1387,559 @@ class _EmployeeEditPageState extends State<EmployeeEditPage> {
                                               'Cannot preview this file type.')))))));
                 }),
         ]));
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// ONBOARDING DECISION SHEET — the mobile twin of the portal's
+// OnboardingApprovalModal (src/pages/employee/components/OnboardingApprovalModal.jsx)
+//
+// Approving is the moment the FINAL joining date and placement are settled, so
+// the approver may correct both here. Every override is OPTIONAL: an untouched
+// approval returns an empty map and the backend keeps what the supervisor
+// captured. Approval never activates anyone — it lands the hire in
+// PENDING_SALARY_SETUP, which is what the confirm button says.
+//
+// THE DEPARTMENT IS OPTIONAL and never blocks an approval. It is offered
+// because a department belongs to a branch: the placement validator accepts
+// only a GLOBAL department or one assigned to that branch's client, so the
+// list shows only the selected branch's effective departments. Changing the
+// branch drops a selection the new branch does not offer — a stale department
+// must not survive a branch change.
+// ═══════════════════════════════════════════════════════════════════════════════
+class _DecisionResult {
+  /// Only CHANGED values travel (approve). Empty == "keep everything".
+  final Map<String, dynamic> overrides;
+  final String reason; // reject only
+  const _DecisionResult({this.overrides = const {}, this.reason = ''});
+}
+
+class _OnboardingDecisionSheet extends StatefulWidget {
+  final EmployeeApi api;
+  final bool reject;
+  final String employeeName;
+  final String capturedJoiningDate; // ISO yyyy-MM-dd
+  final int? capturedBranchId;
+  final int? capturedDepartmentId;
+
+  const _OnboardingDecisionSheet({
+    required this.api,
+    required this.reject,
+    required this.employeeName,
+    required this.capturedJoiningDate,
+    required this.capturedBranchId,
+    required this.capturedDepartmentId,
+  });
+
+  @override
+  State<_OnboardingDecisionSheet> createState() =>
+      _OnboardingDecisionSheetState();
+}
+
+class _OnboardingDecisionSheetState extends State<_OnboardingDecisionSheet> {
+  final _reasonCtrl = TextEditingController();
+  String? _reasonError;
+
+  late String _joiningDate; // ISO yyyy-MM-dd, '' when unknown
+  int? _branchId;
+  int? _branchClientId;
+  int? _departmentId;
+
+  List<Branch> _branches = [];
+  Map<int, String> _companyNames = {};
+  bool _branchesLoading = true;
+
+  List<Department> _departments = [];
+  bool _deptLoading = false;
+  bool _deptFailed = false;
+
+  ThemeController get t => ThemeController.to;
+
+  @override
+  void initState() {
+    super.initState();
+    _joiningDate = _isoOnly(widget.capturedJoiningDate);
+    _branchId = widget.capturedBranchId;
+    _departmentId = widget.capturedDepartmentId;
+    if (!widget.reject) _loadBranches();
+  }
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  /// ISO yyyy-MM-dd — what the backend LocalDate binder expects.
+  static String _isoOnly(String v) => v.length >= 10 ? v.substring(0, 10) : '';
+
+  static String _pretty(String iso) {
+    if (iso.length < 10) return 'Not set';
+    return '${iso.substring(8, 10)}-${iso.substring(5, 7)}-${iso.substring(0, 4)}';
+  }
+
+  bool get _branchChanged =>
+      _branchId != null && _branchId != widget.capturedBranchId;
+
+  // ── Loading ───────────────────────────────────────────────────────────────
+
+  /// GET /api/v1/branches?activeOnly=true, plus the client companies so each
+  /// option reads "Company › Branch (code)" — the portal's grouped label, so
+  /// two branches sharing a name in different companies can be told apart.
+  Future<void> _loadBranches() async {
+    try {
+      final branches = await widget.api.getBranches();
+      Map<int, String> names = {};
+      try {
+        final companies = await widget.api.getClientCompanies();
+        names = {for (final c in companies) c.id: c.clientName};
+      } catch (_) {
+        // The options show the branch alone — never a reason to block.
+      }
+      if (!mounted) return;
+      setState(() {
+        _branches = branches;
+        _companyNames = names;
+        _branchesLoading = false;
+        _branchClientId = _branchFor(_branchId)?.clientCompanyId;
+      });
+      if (_branchId != null) _loadDepartments(_branchId!);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _branches = [];
+        _branchesLoading = false;
+      });
+    }
+  }
+
+  Branch? _branchFor(int? id) {
+    if (id == null) return null;
+    for (final b in _branches) {
+      if (b.id == id) return b;
+    }
+    return null;
+  }
+
+  /// GET /api/v1/branches/{id}/effective-departments — tenant-wide globals plus
+  /// the branch's own client-specific assignments, the same set the backend
+  /// placement validator accepts.
+  Future<void> _loadDepartments(int branchId) async {
+    setState(() {
+      _deptLoading = true;
+      _deptFailed = false;
+    });
+    try {
+      final list = await widget.api.getEffectiveDepartments(branchId);
+      if (!mounted) return;
+      setState(() {
+        _departments = list;
+        _deptLoading = false;
+        // Drop a selection the new branch does not offer.
+        if (_departmentId != null && !list.any((d) => d.id == _departmentId)) {
+          _departmentId = null;
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      // If we cannot prove the department is valid for this branch we must not
+      // offer to submit it. The department is optional, so approval continues.
+      setState(() {
+        _departments = [];
+        _departmentId = null;
+        _deptLoading = false;
+        _deptFailed = true;
+      });
+    }
+  }
+
+  // ── Labels, copied from the portal ────────────────────────────────────────
+
+  String _branchLabel(Branch b) {
+    final company =
+        b.clientCompanyId == null ? null : _companyNames[b.clientCompanyId!];
+    final base = [company, b.branchName]
+        .where((s) => s != null && s.isNotEmpty)
+        .join(' › ');
+    return b.branchCode != null && b.branchCode!.isNotEmpty
+        ? '$base (${b.branchCode})'
+        : base;
+  }
+
+  /// A null clientCompanyId means a tenant-wide department — the portal marks
+  /// those "(global)", the same convention the hire wizard uses.
+  String _deptLabel(Department d) => d.clientCompanyId == null
+      ? '${d.departmentName} (global)'
+      : d.departmentName;
+
+  String get _departmentHint {
+    if (_branchId == null) return 'Select a branch first';
+    if (_deptLoading) return 'Loading departments…';
+    if (_deptFailed) return 'Could not load departments';
+    if (_departments.isEmpty) return 'No departments at this branch';
+    return _branchChanged ? 'No department' : '— Keep captured department —';
+  }
+
+  String get _departmentHelp {
+    if (_deptFailed) {
+      return 'Optional — the departments could not be loaded; approve without '
+          'one, or close and retry.';
+    }
+    if (!_deptLoading && _branchId != null && _departments.isEmpty) {
+      return 'Optional — this branch has no departments, so the hire is '
+          'approved without one.';
+    }
+    if (_branchChanged) {
+      return 'Optional. Departments of the new branch are listed — leave it '
+          'empty for no department.';
+    }
+    return 'Optional. Only departments valid for the selected branch are '
+        'listed. Leave as-is to keep the captured department.';
+  }
+
+  // ── Submit ────────────────────────────────────────────────────────────────
+
+  /// Only CHANGED values travel. An approver who touched nothing sends `{}`,
+  /// identical to the body-less call this endpoint was built for.
+  Map<String, dynamic> _buildOverrides() {
+    final overrides = <String, dynamic>{};
+    final captured = _isoOnly(widget.capturedJoiningDate);
+    if (_joiningDate.isNotEmpty && _joiningDate != captured) {
+      overrides['joiningDate'] = _joiningDate;
+    }
+
+    if (_branchChanged) {
+      overrides['branchId'] = _branchId;
+      // The client travels with the branch: a cross-client change that left the
+      // pending client pointing at the OLD client would be inconsistent even
+      // though the branch itself is valid.
+      if (_branchClientId != null) {
+        overrides['clientCompanyId'] = _branchClientId;
+      }
+      // A department picked for the new branch travels; none picked → the
+      // backend drops the captured one.
+      if (_departmentId != null) overrides['departmentId'] = _departmentId;
+    } else if (_departmentId != null &&
+        _departmentId != widget.capturedDepartmentId) {
+      overrides['departmentId'] = _departmentId;
+    }
+    return overrides;
+  }
+
+  void _submit() {
+    if (widget.reject) {
+      final reason = _reasonCtrl.text.trim();
+      // The portal requires at least 5 characters, so the backend never sees
+      // a rejection the creator cannot act on.
+      if (reason.length < 5) {
+        setState(() =>
+            _reasonError = 'Please provide a reason (at least 5 characters).');
+        return;
+      }
+      Navigator.of(context).pop(_DecisionResult(reason: reason));
+      return;
+    }
+    Navigator.of(context).pop(_DecisionResult(overrides: _buildOverrides()));
+  }
+
+  Future<void> _pickJoiningDate() async {
+    final initial = _joiningDate.length >= 10
+        ? (DateTime.tryParse(_joiningDate) ?? DateTime.now())
+        : DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null) return;
+    setState(() => _joiningDate = '${picked.year.toString().padLeft(4, '0')}-'
+        '${picked.month.toString().padLeft(2, '0')}-'
+        '${picked.day.toString().padLeft(2, '0')}');
+  }
+
+  // ── UI ────────────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    final reject = widget.reject;
+    return Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.88),
+        decoration: BoxDecoration(
+          color: t.surface,
+          borderRadius:
+              const BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          // Grabber
+          Container(
+            width: 40,
+            height: 4,
+            margin: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+                color: t.border, borderRadius: BorderRadius.circular(2)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            child: Row(children: [
+              Expanded(
+                child: Text(reject ? 'Reject Onboarding' : 'Approve Onboarding',
+                    style: AppTextStyles.headingMedium
+                        .copyWith(color: t.textPrimary)),
+              ),
+              IconButton(
+                icon: Icon(Icons.close_rounded, color: t.textSec, size: 20),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ]),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _intro(reject),
+                  const SizedBox(height: 18),
+                  if (reject) _rejectReason() else ..._approveFields(),
+                ],
+              ),
+            ),
+          ),
+          // Footer
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: t.border)),
+            ),
+            child: Row(children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text('Cancel',
+                      style: AppTextStyles.buttonMedium
+                          .copyWith(color: t.textSec)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: ElevatedButton(
+                  onPressed: _submit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor:
+                        reject ? AppColors.danger : AppColors.accent,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.md)),
+                  ),
+                  // The arrow is the point: approval is NOT activation — it
+                  // hands the hire to whoever sets pay.
+                  child: Text(
+                      reject
+                          ? 'Confirm Reject'
+                          : 'Approve → Pending Salary Setup',
+                      textAlign: TextAlign.center,
+                      style: AppTextStyles.buttonMedium
+                          .copyWith(color: Colors.white)),
+                ),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _intro(bool reject) {
+    final name =
+        widget.employeeName.isEmpty ? 'this hire' : widget.employeeName;
+    return RichText(
+      text: TextSpan(
+        style: AppTextStyles.bodySmall.copyWith(color: t.textSec, height: 1.45),
+        children: reject
+            ? [
+                const TextSpan(text: 'Reject the onboarding for '),
+                TextSpan(
+                    text: name,
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: t.textPrimary)),
+                const TextSpan(
+                    text: '? The record is kept so the creator can fix the '
+                        'details and resubmit.'),
+              ]
+            : [
+                const TextSpan(text: 'Approve the onboarding for '),
+                TextSpan(
+                    text: name,
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: t.textPrimary)),
+                const TextSpan(text: '? They move to '),
+                TextSpan(
+                    text: 'Pending Salary Setup',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: t.textPrimary)),
+                const TextSpan(
+                    text: ' — compensation must be set before they can be '
+                        'activated.'),
+              ],
+      ),
+    );
+  }
+
+  Widget _rejectReason() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Reason for Rejection *',
+          style: AppTextStyles.label.copyWith(color: t.textSec)),
+      const SizedBox(height: 6),
+      TextField(
+        controller: _reasonCtrl,
+        maxLines: 3,
+        autofocus: true,
+        onChanged: (_) {
+          if (_reasonError != null) setState(() => _reasonError = null);
+        },
+        style: AppTextStyles.bodyMedium.copyWith(color: t.textPrimary),
+        decoration: InputDecoration(
+          hintText: 'Explain what needs fixing so the creator can correct it…',
+          errorText: _reasonError,
+          filled: true,
+          fillColor: t.surfaceVar,
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: BorderSide(color: t.border)),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: BorderSide(color: t.border)),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        ),
+      ),
+    ]);
+  }
+
+  List<Widget> _approveFields() {
+    return [
+      // ── Joining Date ──
+      Text('Joining Date',
+          style: AppTextStyles.label.copyWith(color: t.textSec)),
+      const SizedBox(height: 6),
+      GestureDetector(
+        onTap: _pickJoiningDate,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          decoration: BoxDecoration(
+            color: t.surfaceVar,
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(color: t.border),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Text(_pretty(_joiningDate),
+                  style: AppTextStyles.bodyMedium.copyWith(
+                      color:
+                          _joiningDate.isEmpty ? t.textTert : t.textPrimary)),
+            ),
+            Icon(Icons.calendar_today_rounded, size: 17, color: t.textSec),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Text(
+          'Leave as-is to keep the date captured at onboarding. The approved '
+          'date is the authoritative one.',
+          style: AppTextStyles.caption.copyWith(color: t.textTert)),
+      const SizedBox(height: 16),
+
+      // ── Branch ──
+      Text('Branch', style: AppTextStyles.label.copyWith(color: t.textSec)),
+      const SizedBox(height: 6),
+      _dropdown<int>(
+        value: _branchId,
+        hint: _branchesLoading
+            ? 'Loading branches…'
+            : (_branches.isEmpty
+                ? 'No branches configured'
+                : '— Keep captured branch —'),
+        enabled: !_branchesLoading && _branches.isNotEmpty,
+        items: _branches
+            .map((b) => DropdownMenuItem(
+                value: b.id,
+                child: Text(_branchLabel(b), overflow: TextOverflow.ellipsis)))
+            .toList(),
+        onChanged: (v) {
+          setState(() {
+            _branchId = v;
+            _branchClientId = _branchFor(v)?.clientCompanyId;
+            _departments = [];
+            _deptFailed = false;
+            // A department must never outlive the branch that justified it.
+            if (v != widget.capturedBranchId) _departmentId = null;
+          });
+          if (v != null) _loadDepartments(v);
+        },
+      ),
+      const SizedBox(height: 16),
+
+      // ── Department ──
+      Text('Department', style: AppTextStyles.label.copyWith(color: t.textSec)),
+      const SizedBox(height: 6),
+      _dropdown<int>(
+        value: _departments.any((d) => d.id == _departmentId)
+            ? _departmentId
+            : null,
+        hint: _departmentHint,
+        enabled: _branchId != null && !_deptLoading && _departments.isNotEmpty,
+        items: _departments
+            .map((d) => DropdownMenuItem(
+                value: d.id,
+                child: Text(_deptLabel(d), overflow: TextOverflow.ellipsis)))
+            .toList(),
+        onChanged: (v) => setState(() => _departmentId = v),
+      ),
+      const SizedBox(height: 6),
+      Text(_departmentHelp,
+          style: AppTextStyles.caption.copyWith(color: t.textTert)),
+    ];
+  }
+
+  Widget _dropdown<T>({
+    required T? value,
+    required String hint,
+    required bool enabled,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    return DropdownButtonFormField<T>(
+      value: value,
+      items: items,
+      onChanged: enabled ? onChanged : null,
+      isExpanded: true,
+      hint: Text(hint,
+          overflow: TextOverflow.ellipsis,
+          style: AppTextStyles.bodyMedium.copyWith(color: t.textTert)),
+      style: AppTextStyles.bodyMedium.copyWith(color: t.textPrimary),
+      dropdownColor: t.surface,
+      decoration: InputDecoration(
+        filled: true,
+        fillColor: t.surfaceVar,
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            borderSide: BorderSide(color: t.border)),
+        enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            borderSide: BorderSide(color: t.border)),
+        disabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            borderSide: BorderSide(color: t.border.withOpacity(0.5))),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+    );
   }
 }
