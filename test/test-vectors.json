@@ -1,0 +1,52 @@
+{
+  "_about": "Hippo HR API encryption (ADR-091, wire format version 1) - test vectors. The key below is a TEST key made for these vectors only, never a server's key. Made-up people and numbers only. The JavaScript tests open what Java sealed; the Java tests open what Web Crypto locked and sealed.",
+  "version": 1,
+  "testKey": {
+    "privateKeyPkcs8": "MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCnkGgpRuNRMyZTIBI69T6deNkDszOA8KS6o09R0s0S4649KjB+dc3xMpeAN+8Qq4h8H1eNk54YQWV8SY9Rg5VJkLJiG24hfcHUKuQ+3YkirFshpXgogA7W3YPK5GJZyLRL1ofPptepPryeRrdx3tT+OwuEUCX13WxLCa7Q4+EqLmyOosSnV95js3qey3ekqVuMUpl6vaVp2bT4Dmcqa+ffKzRfQtRho0N1EBwsDpfOo0TlCzyO4duyeHfyvmswaar/zjoQgaIhgsabYR/qKai5nq9YkvYUjSeS6MoCxOD5T87RuQqO3r9kkpKzOElPmsg7ndRLP+MVJHsUwvUjyvctAgMBAAECggEABTXIg1YMreLrA2UpI/Opr4BJMSQCizUQTixTRE5LaZWyPn0gFmKH1YLW8pnqoUhQHVnlIUYQgZ0Q8IEiB20RuICbB1FmhnyQSQ5PXAQL5kvZJo3sU0gODhDDrwyUYUnMD1qbjPGZXY4Rk9NLk2sUENaZqFLMp10r55ZkvOKFBwhvBch13ZUsG/1/Tio8BT4IJva2CvAJmWZS74pxd43aDIkTOr6/RWWnCOnysXaQJphXyrRP/JC8Jirh92ZG5V7WuVtLaigcn8tkcng5s8C3K2+/TYb/90JMdLEGwRqKVaCTupBj7+h2XYGWO/CM53fLXV1O+E9EPeDAJIrFWqIQqQKBgQDqUqN2H5ee5aiFEQMV7zUqoyg692HIxfpkgSbQj8cqWSNan7hPRqnymnOX/ZfFzZc/qFdzUgk4ZLC1ea4gT//AhfFLiEbq4rgEuSNwhVmFvhbBeFgmpaoPoemKTC9VUGx3HSsnCWqOuHqiYmIcAsgPW9QXaYBSZw3GLlmTHUiEFQKBgQC3EMBxOtR7RW8ES3oni6z9Dt8NzzJ2aujJ3siOmHfAlY/HbdKQ5Xc0U/CEYZAWvAvQl70XDHOK6aZzgt0Px/sZd9G3e0E+nz3NjZu6Y5k3GG+fEnl/+MtSnHuIr+uT3gpGMZpLYPipqBxeTOgJLfTR6spK4+rGZkr3Mfz6dOJ0uQKBgB6TuhDn/nkVru/uUGDEXkO6Fr3bGj+A1jPXRqFgobS8/QgOX5a4ueSWkw76YJvHQD1mUkMSKXHacdS8lCRTTCRrVhltJxPvkePL5PwB6rSxIXcNpTMl2xM/JaKOXn7bh8vjWoY1jFojaJ1YCUVud3zJltuXQM9/8yQxWC8CWzwhAoGAOSX+nZp6+JydYp7ZXH0LHNjGoz36h+MqFtL4kyNfxvwprV1IbblktC48GGeInsBHg+/KtOZLL6NvNgI1VpbceX/hNUFCBfWaSpAZfF9ZVkzHk8YlreCSQJDfM7WPelLHrFAR1dRI7FWxvXKOwUbadamxSx3JjfQjFPZC/kD87OkCgYBbEGY2u4WOhnCyxFO9ZWalHNo0Dz2IJ6PNYlEwLy6f87JNABfRTAJN5MKld3UrpD6BG4dio1llgWJoF6bFRpZ3yWqnDp8q6BQJ23qn21QphX4Tb/mmF970qLU6qpUwWxnwwoeIcO5NkEKNPnNLpI8QMB4URXaag7mCXsVGTlS/PQ==",
+    "publicKeySpki": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp5BoKUbjUTMmUyASOvU+nXjZA7MzgPCkuqNPUdLNEuOuPSowfnXN8TKXgDfvEKuIfB9XjZOeGEFlfEmPUYOVSZCyYhtuIX3B1CrkPt2JIqxbIaV4KIAO1t2DyuRiWci0S9aHz6bXqT68nka3cd7U/jsLhFAl9d1sSwmu0OPhKi5sjqLEp1feY7N6nst3pKlbjFKZer2ladm0+A5nKmvn3ys0X0LUYaNDdRAcLA6XzqNE5Qs8juHbsnh38r5rMGmq/846EIGiIYLGm2Ef6imouZ6vWJL2FI0nkujKAsTg+U/O0bkKjt6/ZJKSszhJT5rIO53USz/jFSR7FML1I8r3LQIDAQAB",
+    "keyId": "k-1a67f6c5",
+    "bits": 2048
+  },
+  "sessionKey": "7qLkexWNyyN/lTqQR92bFioPoJSqiOXeoyqCXY65+20=",
+  "lockedSessionKey": {
+    "madeBy": "Web Crypto (Node 22.12.0)",
+    "value": "kg8WKt4n0dfcyxZds2Pb5E7VQlXfVnyIHVDcqhGS64R070CqWXoq3TE4DgIxFt/+YGAtN9w4OzklHhpQTsrHrPPrsbOh/MBkQHJLBu0JkwUloz2Jb9tDii/QasFXWqoD2lncEfkRZozqtCLTrrIio1GoEnS7zflgt6TddGTlsxZmVcmWj/Aft3GDrqzI9JkxwcAfqSxq8IsMLYrKo3wsf2ShuWxPFeBfHjNT/ggFqSN6Fu0ZB88YYFDKQmas9Gxbz5efn2isr9oJfBFEKZVP16PuuKeqpG7pHkAaIGr7UcmUKvM8geKnKQlvvUB+2tsjnwjXXOymPY0a8sI4s6+gBQ=="
+  },
+  "request": {
+    "madeBy": "Web Crypto (Node 22.12.0)",
+    "associatedData": "enc-v1:req",
+    "json": "{\"email\":\"asha.verma@example.com\",\"password\":\"Made-up-Passw0rd!\",\"note\":\"Made-up sample — ₹ 12,500 for नमूना कर्मचारी\"}",
+    "envelope": {
+      "encrypted": true,
+      "v": 1,
+      "zip": false,
+      "payload": "pcPxNOTol3Oj9hUQ+apHY0SG4HBB78hbQL1ZOEEjC3wqjedb7EfQ8Z5WPDBYybu/i2zhECLVWs1d/3OwFdDmYf51rK2Gxk6vE3FjXj+zMcKGD3vdBG9yBTkSNKt41H25XJmvDZ9b1NJNdRCgJpNS9R/uDHxUgN5y7WiePCYO4SQk4WGhW86CXGAkE5y6ZVtvRe+7YZrH7GOOKc09rNgK4TIr+TtkAui7MYlZ7Di6kQgD"
+    }
+  },
+  "responses": [
+    {
+      "madeBy": "Java 21.0.9 (ApiEnvelopeCipher)",
+      "associatedData": "enc-v1:res",
+      "zip": false,
+      "json": "{\"status\":\"SUCCESS\",\"message\":\"Employee fetched\",\"data\":{\"employeeId\":101,\"fullName\":\"Asha Verma\",\"pan\":\"ABCPV1234K\",\"bankAccountNumber\":\"000123456789\",\"monthlyPay\":\"₹ 25,000\",\"nameInHindi\":\"आशा वर्मा\"},\"totalRecords\":null,\"page\":null,\"totalPages\":null}",
+      "envelope": {
+        "encrypted": true,
+        "v": 1,
+        "zip": false,
+        "payload": "h1WUu0KZMaILCBc8eO8O09tHEwQUGY+AXR+jFxIYV9pRp1wSd7Xthh+5gThuMsHcP/gR/zdh4IHtDxyFzYYZ+Oplrb2XG8jEyMuBVKXP6NAc9PZ1OIJ2NcMlR3pQp8L0XFY2qB7aWMl53s9uQuoNUV8fyQi6j+stPWKdmlCQQoFo0z4jmb7Xii7Xa/UPfo6GSN9spB7+GEl2F+Drw9mi9JFRebavDPSIzcSLhdV/I+HT83cLDnPYV6GvdttPVyBMNimQKNR62pPO+Lnw7aL6ENT08vkJ88784ntzfHDWErKxNl8/dBlVE9NdZTcqPF7vQoLviINl7LIsiXDE1hteil+u92Q3BpD3YLT/S+Da5wGw80L/F/kCtlpYa/iUatTfH2aNpFvDZNs8oD4="
+      }
+    },
+    {
+      "madeBy": "Java 21.0.9 (ApiEnvelopeCipher)",
+      "associatedData": "enc-v1:res",
+      "zip": true,
+      "json": "{\"status\":\"SUCCESS\",\"message\":\"Employees fetched\",\"data\":[{\"employeeId\":1000,\"fullName\":\"Asha Verma\",\"employeeCode\":\"EMP0001\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 18000\"},{\"employeeId\":1001,\"fullName\":\"Ravi Shah\",\"employeeCode\":\"EMP0002\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 18750\"},{\"employeeId\":1002,\"fullName\":\"Meera Joshi\",\"employeeCode\":\"EMP0003\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 19500\"},{\"employeeId\":1003,\"fullName\":\"Karan Patel\",\"employeeCode\":\"EMP0004\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 20250\"},{\"employeeId\":1004,\"fullName\":\"Nisha Iyer\",\"employeeCode\":\"EMP0005\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 21000\"},{\"employeeId\":1005,\"fullName\":\"Arjun Nair\",\"employeeCode\":\"EMP0006\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 21750\"},{\"employeeId\":1006,\"fullName\":\"Pooja Khan\",\"employeeCode\":\"EMP0007\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 22500\"},{\"employeeId\":1007,\"fullName\":\"Vikram Rao\",\"employeeCode\":\"EMP0008\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 23250\"},{\"employeeId\":1008,\"fullName\":\"Sana Gupta\",\"employeeCode\":\"EMP0009\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 24000\"},{\"employeeId\":1009,\"fullName\":\"Dev Menon\",\"employeeCode\":\"EMP0010\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 24750\"},{\"employeeId\":1010,\"fullName\":\"Asha Verma\",\"employeeCode\":\"EMP0011\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 25500\"},{\"employeeId\":1011,\"fullName\":\"Ravi Shah\",\"employeeCode\":\"EMP0012\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 26250\"},{\"employeeId\":1012,\"fullName\":\"Meera Joshi\",\"employeeCode\":\"EMP0013\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 27000\"},{\"employeeId\":1013,\"fullName\":\"Karan Patel\",\"employeeCode\":\"EMP0014\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 27750\"},{\"employeeId\":1014,\"fullName\":\"Nisha Iyer\",\"employeeCode\":\"EMP0015\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 28500\"},{\"employeeId\":1015,\"fullName\":\"Arjun Nair\",\"employeeCode\":\"EMP0016\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 29250\"},{\"employeeId\":1016,\"fullName\":\"Pooja Khan\",\"employeeCode\":\"EMP0017\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 30000\"},{\"employeeId\":1017,\"fullName\":\"Vikram Rao\",\"employeeCode\":\"EMP0018\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 30750\"},{\"employeeId\":1018,\"fullName\":\"Sana Gupta\",\"employeeCode\":\"EMP0019\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 31500\"},{\"employeeId\":1019,\"fullName\":\"Dev Menon\",\"employeeCode\":\"EMP0020\",\"designation\":\"Sample Associate\",\"branch\":\"Sample Branch\",\"monthlyPay\":\"₹ 32250\"}],\"totalRecords\":20,\"page\":0,\"totalPages\":1}",
+      "envelope": {
+        "encrypted": true,
+        "v": 1,
+        "zip": true,
+        "payload": "L1Mcl9TOL/va2Ds12ihKmdWeTDvrqO1GGMATwPzD6z2z6d8yYrn5M/e4/+qafQT241gJO5LezK0yVEXEf2JAMHizFcIa4MafsHcg4vNek90T+h/UlD3kq37QUBKk/WBV1ip287AzyewMSxHAS/anPhY7C7JZ9HJMmzv79pfYY3xoUnoaSCq0BIgI4Roi4tzfMYnYLq8LvDmrC1WURcXj1MNLA5l+YMhajseP2zEBmflgxHo51OsW9Qy7j0omqTF543I0E4I9NRF9ULWCIIZLfzm164shcgwHSfXSsDObAUY6jeWtIXlKwYha8aw3d01nt/LNIHGJ2vFSLCwHwPoseZVXE7TNtF4FiSSP0+53IvbQ4/0QJ8QzBmfD9TqEYwwhG2Y2NOAKPy+HNUViO1ATqYEEfGHa2K3RLncW2/kaFoGxqIIPCJZBFE5WFpLNUgYOyf82wl0OKZYzgRSm1nzr2Rk2yblOPm5dvYyqZkW64rlapgfXA9i8+cxeFxHMGMhRlhTXZ/eowC0iIUNQn4oC8Xp7TjHOtcyYQsnSCm5Y1n6zjw2a+mxG2OxTyzwXX5yJ5H2bwDoJAjC5T6lQ5+SRRA/b+o10cTAjyW8dPUqxavIKR+H9052nvR8eSoY4zJlUHTVKjJyIets/ScZssdaFgeMdVoehdtdBC+xG0CsYH4U="
+      }
+    }
+  ]
+}

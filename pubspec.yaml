@@ -37,6 +37,8 @@ dependencies:
 
   # Utils
   logger: ^2.0.2+1
+  pointycastle: 3.9.1
+  archive: 3.6.1
 
 dev_dependencies:
   flutter_test:

@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 // hide Response/FormData/MultipartFile — dio owns these types here.
 import 'package:get/get.dart' hide Response, FormData, MultipartFile;
 import 'package:logger/logger.dart';
+import 'api_encryption.dart';
 
 /// Mirrors the web frontend's 3-module consolidated backend topology.
 ///
@@ -125,9 +126,16 @@ class ApiClient {
       },
     ));
     enableBrowserCredentials(_dio);
+    // The encryption switch is read from the AUTH module — the address login
+    // uses — before the first API call. Nothing to configure in the app.
+    ApiEncryption.baseUrlProvider = () => authBaseUrl;
     _dio.interceptors.addAll([
       _ServiceRouterInterceptor(),
       _AuthInterceptor(),
+      // After the router (needs the resolved address) and after auth (adds
+      // its headers first). Seals JSON bodies and opens answers ONLY when the
+      // server's switch is ON or REQUIRED; when OFF it does nothing at all.
+      ApiEncryptionInterceptor(() => _dio),
       _LoggingInterceptor(_logger),
     ]);
   }
@@ -492,6 +500,10 @@ class _AuthInterceptor extends Interceptor {
       receiveTimeout: const Duration(seconds: 15),
     ));
     ApiClient.enableBrowserCredentials(refreshDio);
+    // The token refresh is an ordinary /api/ call: when the server's switch
+    // is ON or REQUIRED it must be encrypted like every other call, or a
+    // REQUIRED server refuses it and the session ends (encryption doc §5).
+    refreshDio.interceptors.add(ApiEncryptionInterceptor(() => refreshDio));
 
     // Forward the active branch so the re-issued token keeps the current
     // branch scope instead of resetting to the home branch (web parity).
@@ -540,6 +552,8 @@ class _AuthInterceptor extends Interceptor {
     try {
       await _storage.deleteAll();
     } catch (_) {}
+    // The session is over: the next sign-in gets a new encryption session key.
+    ApiEncryption.reset();
     _redirectToLogin();
     // Say WHY — a silent bounce to the login page looked like a random crash.
     final why = ApiClient.lastRefreshError;
