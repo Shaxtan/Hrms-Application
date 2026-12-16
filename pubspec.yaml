@@ -39,6 +39,7 @@ dependencies:
   logger: ^2.0.2+1
   pointycastle: 3.9.1
   archive: 3.6.1
+  geolocator: ^14.0.2
 
 dev_dependencies:
   flutter_test:

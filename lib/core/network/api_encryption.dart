@@ -27,6 +27,12 @@ class ApiEncryption {
 
   static const configPath = '/api/v1/crypto/config';
 
+  /// For a multipart call with a JSON part (punch-in / punch-out's "request"):
+  /// put `{partName: plainJson}` in the call's `Options.extra` under this key.
+  /// When the switch is ON / REQUIRED that part is sealed, still sent as
+  /// application/json; the photo and any other part stay as they are (§3.6).
+  static const jsonPartsKey = 'encJsonParts';
+
   /// The address the config is read from — the AUTH module's base, the same
   /// one login uses. Set by ApiClient.init().
   static String Function()? baseUrlProvider;
@@ -148,7 +154,14 @@ class ApiEncryptionInterceptor extends Interceptor {
       options.data = options.extra[_kPlain];
     }
     final keptForm = options.extra[_kForm];
-    if (keptForm is FormData) options.data = keptForm.clone();
+    if (keptForm is FormData) {
+      options.data = keptForm.clone();
+    } else if (options.data is FormData) {
+      // A multipart body can be sent only once, so a copy is kept for a
+      // repeat (the refusal retry here, or the 401 refresh retry) — plain or
+      // encrypted alike.
+      options.extra[_kForm] = (options.data as FormData).clone();
+    }
     for (final h in _encHeaders) {
       options.headers.remove(h);
     }
@@ -161,11 +174,13 @@ class ApiEncryptionInterceptor extends Interceptor {
     options.headers.addAll(crypto.headers);
     final data = options.data;
     if (data is FormData) {
-      // Uploads: files and text fields stay as they are (§3 step 6). The app
-      // sends no JSON part today (photos / documents only), so only the
-      // headers are added. A copy is kept because a multipart body can be
-      // sent only once.
-      options.extra.putIfAbsent(_kForm, () => data.clone());
+      // Uploads: files and text fields stay as they are (§3 step 6). A JSON
+      // part named in jsonPartsKey (punch-in / punch-out's "request") is
+      // replaced by its envelope, still application/json.
+      final parts = options.extra[ApiEncryption.jsonPartsKey];
+      if (parts is Map && parts.isNotEmpty) {
+        options.data = _sealJsonParts(data, parts, crypto);
+      }
     } else if (data != null && _isJsonBody(data)) {
       options.extra.putIfAbsent(_kPlain, () => data);
       final plain = data is String ? data : jsonEncode(data);
@@ -230,6 +245,26 @@ class ApiEncryptionInterceptor extends Interceptor {
     // ENCRYPTION_PAYLOAD_INVALID and everything else: no repeat — the
     // server's message reaches the screen like any other error.
     handler.next(err);
+  }
+
+  /// A copy of [src] with each named JSON part replaced by its envelope.
+  static FormData _sealJsonParts(
+      FormData src, Map<dynamic, dynamic> parts, HippoApiCrypto crypto) {
+    final out = FormData();
+    out.fields.addAll(src.fields);
+    for (final f in src.files) {
+      final plain = parts[f.key];
+      if (plain is String) {
+        out.files.add(MapEntry(
+          f.key,
+          MultipartFile.fromString(crypto.seal(plain),
+              contentType: DioMediaType('application', 'json')),
+        ));
+      } else {
+        out.files.add(f);
+      }
+    }
+    return out;
   }
 
   /// An envelope → the JSON inside it. Anything else is returned unchanged.
