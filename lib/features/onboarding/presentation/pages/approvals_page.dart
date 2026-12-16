@@ -6,6 +6,9 @@ import '../../../../core/network/api_client.dart';
 import '../../../../shared/widgets/shared_widgets.dart';
 import '../../data/employee_api.dart';
 import 'employee_edit_page.dart';
+// A Supervisor gets only Approvals → History, as on the portal.
+import 'approval_history_page.dart';
+import 'login_page.dart' show AuthController;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // MODEL
@@ -527,6 +530,26 @@ class ApprovalsController extends GetxController {
 // ═══════════════════════════════════════════════════════════════════════════════
 class ApprovalsPage extends StatelessWidget {
   const ApprovalsPage({super.key});
+
+  /// A Supervisor cannot approve anything. On the portal they reach only
+  /// Approvals → History (the Pending inbox is not on their menu), so here the
+  /// tab is that read-only History — no approve / reject anywhere. Everyone
+  /// else keeps the approval queue exactly as before.
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final isSupervisor = Get.isRegistered<AuthController>() &&
+          AuthController.to.userRole.value == 'SUPERVISOR';
+      return isSupervisor
+          ? const ApprovalHistoryPage()
+          : const _ApprovalQueueView();
+    });
+  }
+}
+
+/// The approval queue (approvers) — unchanged.
+class _ApprovalQueueView extends StatelessWidget {
+  const _ApprovalQueueView();
 
   @override
   Widget build(BuildContext context) {
