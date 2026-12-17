@@ -194,6 +194,23 @@ class MyProfileController extends GetxController {
     }
   }
 
+  /// A new sign-in: forget the last person's record, read this one's.
+  /// (The controller is kept for the whole session so the app bar, the
+  /// sidebar and the profile sheet can show your photo too.)
+  Future<void> resetForNewSession() async {
+    profile.value = null;
+    showAccount.value = false;
+    failed.value = false;
+    _storedEmployeeId = null;
+    await load();
+  }
+
+  /// The one shared instance — created (and kept) on first use.
+  static MyProfileController get shared =>
+      Get.isRegistered<MyProfileController>()
+          ? Get.find<MyProfileController>()
+          : Get.put(MyProfileController(), permanent: true);
+
   Future<void> load() async {
     loading.value = true;
     failed.value = false;
@@ -357,13 +374,55 @@ void _showMyPhoto(String url, String name) {
   ));
 }
 
+/// Your photo in a circle — the app bar, the sidebar and the profile sheet.
+/// No photo (or before it is read, or when it cannot be opened): [fallback],
+/// i.e. the initials avatar that was there before. Updates as soon as a new
+/// photo is uploaded on My Profile.
+class MyPhotoAvatar extends StatelessWidget {
+  final double size;
+  final Widget fallback;
+  final Color? ringColor;
+  const MyPhotoAvatar(
+      {super.key, required this.size, required this.fallback, this.ringColor});
+
+  @override
+  Widget build(BuildContext context) {
+    final me = MyProfileController.shared;
+    return Obx(() {
+      final url = me.photoUrl;
+      final version = me.photoVersion.value;
+      if (url == null) return fallback;
+      return Container(
+        width: size,
+        height: size,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: ringColor == null
+              ? null
+              : Border.all(color: ringColor!, width: 2),
+        ),
+        child: AuthImage(
+          key: ValueKey('$url#$version'),
+          url: _photoRequestUrl(url),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          placeholder: fallback,
+          errorWidget: fallback,
+        ),
+      );
+    });
+  }
+}
+
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key});
 
   @override
   Widget build(BuildContext context) {
     final auth = Get.find<AuthController>();
-    final me = Get.put(MyProfileController());
+    final me = MyProfileController.shared;
     return Obx(() {
       final t = ThemeController.to;
       return Scaffold(

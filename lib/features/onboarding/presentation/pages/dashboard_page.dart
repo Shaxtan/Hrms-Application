@@ -61,6 +61,12 @@ class _MainShellState extends State<MainShell> {
     } else {
       Get.put(EmployeeController(), permanent: true);
     }
+    // Your photo for the app bar, the sidebar and the profile sheet.
+    if (Get.isRegistered<MyProfileController>()) {
+      Get.find<MyProfileController>().resetForNewSession();
+    } else {
+      Get.put(MyProfileController(), permanent: true); // reads your record
+    }
     _pages = [
       const DashboardPage(),
       const EmployeeListPage(),
@@ -278,19 +284,23 @@ class _Sidebar extends StatelessWidget {
                       end: Alignment.bottomRight),
                 ),
                 child: Row(children: [
-                  // Avatar uses Obx for initials only
-                  Obx(() => CircleAvatar(
-                        radius: 24,
-                        backgroundColor: Colors.white.withOpacity(0.2),
-                        child: Text(
-                            auth.userInitials.value.isNotEmpty
-                                ? auth.userInitials.value
-                                : 'U',
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 16)),
-                      )),
+                  // Your photo; the initials when there is none
+                  MyPhotoAvatar(
+                    size: 48,
+                    ringColor: Colors.white.withOpacity(0.35),
+                    fallback: Obx(() => CircleAvatar(
+                          radius: 24,
+                          backgroundColor: Colors.white.withOpacity(0.2),
+                          child: Text(
+                              auth.userInitials.value.isNotEmpty
+                                  ? auth.userInitials.value
+                                  : 'U',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16)),
+                        )),
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                       child: Column(
@@ -435,7 +445,7 @@ class _Sidebar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Center(
                   child: Text(
-                    'v 1.8',
+                    'v 4.1',
                     style: AppTextStyles.caption.copyWith(
                         color: t.textSec,
                         fontSize: 11,
@@ -615,12 +625,16 @@ class _DashboardSliverAppBar extends StatelessWidget {
                 decoration: BoxDecoration(
                     color: t.border, borderRadius: BorderRadius.circular(100))),
             const SizedBox(height: 24),
-            Obx(() => CircleAvatar(
-                radius: 36,
-                backgroundColor: AppColors.accentLight,
-                child: Text(auth.userInitials.value,
-                    style: AppTextStyles.displayMedium
-                        .copyWith(color: AppColors.accent, fontSize: 24)))),
+            MyPhotoAvatar(
+              size: 72,
+              ringColor: AppColors.accentLight,
+              fallback: Obx(() => CircleAvatar(
+                  radius: 36,
+                  backgroundColor: AppColors.accentLight,
+                  child: Text(auth.userInitials.value,
+                      style: AppTextStyles.displayMedium
+                          .copyWith(color: AppColors.accent, fontSize: 24)))),
+            ),
             const SizedBox(height: 12),
             Obx(() => Text(auth.userName.value,
                 style: AppTextStyles.headingMedium
@@ -723,15 +737,19 @@ class _DashboardSliverAppBar extends StatelessWidget {
             onTap: _showProfileSheet,
             child: Padding(
               padding: const EdgeInsets.only(right: 14),
-              child: CircleAvatar(
-                  radius: 17,
-                  backgroundColor: AppColors.accentLight,
-                  child: Text(
-                      auth.userInitials.value.isNotEmpty
-                          ? auth.userInitials.value
-                          : 'U',
-                      style: AppTextStyles.headingSmall
-                          .copyWith(color: AppColors.accent, fontSize: 12))),
+              child: MyPhotoAvatar(
+                size: 34,
+                ringColor: AppColors.accentLight,
+                fallback: CircleAvatar(
+                    radius: 17,
+                    backgroundColor: AppColors.accentLight,
+                    child: Text(
+                        auth.userInitials.value.isNotEmpty
+                            ? auth.userInitials.value
+                            : 'U',
+                        style: AppTextStyles.headingSmall
+                            .copyWith(color: AppColors.accent, fontSize: 12))),
+              ),
             ),
           ),
         ],
