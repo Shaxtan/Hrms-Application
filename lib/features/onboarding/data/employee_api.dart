@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import '../../../core/network/api_client.dart';
 import '../domain/employee_models.dart';
@@ -87,6 +88,33 @@ class EmployeeApi {
       data: formData,
     );
     return res.data as Map<String, dynamic>;
+  }
+
+  // ── Upload profile photo from bytes ───────────────────────────────────────
+  // POST /api/v1/employees/{id}/photo — part "photo" (the portal's
+  // uploadProfilePicture). Takes the cropped image's bytes, so it works on the
+  // web build too (no dart:io File). Used by My Profile → Edit Profile.
+  Future<Map<String, dynamic>> uploadProfilePhotoBytes(
+    int employeeId,
+    Uint8List bytes, {
+    String filename = 'photo.png',
+    String mimeType = 'image/png',
+  }) async {
+    final type = mimeType.split('/');
+    final formData = FormData.fromMap({
+      'photo': MultipartFile.fromBytes(
+        bytes,
+        filename: filename,
+        contentType: DioMediaType(type.first, type.last),
+      ),
+    });
+    final res = await _dio.post(
+      '/api/v1/employees/$employeeId/photo',
+      data: formData,
+    );
+    return res.data is Map<String, dynamic>
+        ? res.data as Map<String, dynamic>
+        : <String, dynamic>{};
   }
 
   // ── Add bank account ──────────────────────────────────────────────────────
@@ -201,6 +229,17 @@ class EmployeeApi {
   Future<Map<String, dynamic>> getEmployeeById(int id) async {
     final res = await _dio.get('/api/v1/employees/$id');
     return res.data as Map<String, dynamic>;
+  }
+
+  // ── My own profile ───────────────────────────────────────────────────────
+  // GET /api/v1/employees/me — the JWT says whose record (the portal's
+  // getMyProfile). Returns the record itself (the response's `data`), with
+  // profilePhotoUrl, phone, currentAddress, bloodGroup, aadhaarLast4, …
+  // Throws on 404 when the login has no employee record.
+  Future<Map<String, dynamic>> getMyProfile() async {
+    final res = await _dio.get('/api/v1/employees/me');
+    final data = res.data is Map ? res.data['data'] : null;
+    return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
   }
 
   // ── Patch (update) employee ──────────────────────────────────────────────

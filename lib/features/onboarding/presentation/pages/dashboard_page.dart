@@ -11,6 +11,7 @@ import 'employee_list_page.dart';
 import 'employee_controller.dart';
 import 'employee_edit_page.dart';
 import 'profile_page.dart';
+import 'notifications_page.dart';
 // Check In / Out and My Attendance — AttendanceController, AttendancePage and
 // MyAttendanceController — now live in attendance_page.dart, matched to the web
 // portal (photo with every punch, location, my own day, the month ledger).
@@ -332,10 +333,22 @@ class _Sidebar extends StatelessWidget {
                         const Icon(Icons.business_rounded,
                             size: 12, color: AppColors.accent),
                         const SizedBox(width: 5),
-                        Text(auth.companyName.value,
-                            style: AppTextStyles.caption.copyWith(
-                                color: AppColors.accent,
-                                fontWeight: FontWeight.w600)),
+                        // A long company name ("… PRIVATE LIMITED") used to
+                        // push past the sidebar's edge ("RIGHT OVERFLOWED").
+                        // It now shrinks to fit and ends with "…"; a
+                        // long-press shows the whole name.
+                        Flexible(
+                          child: Tooltip(
+                            message: auth.companyName.value,
+                            child: Text(auth.companyName.value,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                softWrap: false,
+                                style: AppTextStyles.caption.copyWith(
+                                    color: AppColors.accent,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                        ),
                       ]),
                     )),
               ),
@@ -422,7 +435,7 @@ class _Sidebar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Center(
                   child: Text(
-                    'v 4.0',
+                    'v 1.8',
                     style: AppTextStyles.caption.copyWith(
                         color: t.textSec,
                         fontSize: 11,
@@ -687,18 +700,24 @@ class _DashboardSliverAppBar extends StatelessWidget {
               auth.companyName.value.isNotEmpty
                   ? auth.companyName.value
                   : 'My Operations',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: AppTextStyles.headingMedium.copyWith(color: t.textPrimary),
               textAlign: TextAlign.center),
           Text(
               auth.roleDisplay.isNotEmpty
                   ? '${auth.roleDisplay} Dashboard'
                   : 'Supervisor Dashboard',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: AppTextStyles.caption.copyWith(color: t.textSec),
               textAlign: TextAlign.center),
         ]),
         centerTitle: true,
         titleSpacing: 0,
         actions: [
+          // The portal's bell: unread count, latest 10, Mark all, See all.
+          const NotificationBell(),
           const ThemeToggleButton(),
           GestureDetector(
             onTap: _showProfileSheet,
