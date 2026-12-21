@@ -301,6 +301,8 @@ class AddEmployeeController extends GetxController {
     ever(maritalStatusValue, (_) => recomputeMissing());
     ever(bankNameValue, (_) => recomputeMissing());
     ever(aadhaarConsentGiven, (_) => recomputeMissing());
+    // Family Members is mandatory — re-check whenever one is added/removed.
+    ever(familyMembers, (_) => recomputeMissing());
 
     // ── Job Details reactive wiring ────────────────────────────────────────
     _loadDropdowns();
@@ -993,7 +995,14 @@ class AddEmployeeController extends GetxController {
     return out;
   }
 
+  /// Family Members is mandatory: at least one member must be added.
+  bool get familyMissing => familyMembers.isEmpty;
+
+  /// The line shown in the missing-items panel while no member is added.
+  static const familyMissingLabel = 'Family Members (add at least one)';
+
   bool get canSubmit =>
+      !familyMissing &&
       missingFields.isEmpty &&
       missingDocs.isEmpty &&
       !aadhaarConsentMissing &&
@@ -1061,6 +1070,16 @@ class AddEmployeeController extends GetxController {
 
   Future<void> submit() async {
     recomputeMissing();
+    if (familyMissing) {
+      expandedSections.add(6); // open Family Members
+      Get.snackbar('Family Members required',
+          'Add at least one family member before creating the employee.',
+          backgroundColor: AppColors.warning,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.BOTTOM,
+          margin: const EdgeInsets.all(16));
+      return;
+    }
     if (!canSubmit) return;
     submitting.value = true;
     stepResults.clear();
@@ -1811,7 +1830,9 @@ class AddEmployeePage extends StatelessWidget {
       titleSpacing: 0,
       actions: [
         Obx(() {
-          final n = ctrl.missingFields.length + ctrl.missingDocs.length;
+          final n = ctrl.missingFields.length +
+              ctrl.missingDocs.length +
+              (ctrl.familyMissing ? 1 : 0);
           if (n == 0) return const SizedBox.shrink();
           return Center(
             child: Container(
@@ -1935,7 +1956,7 @@ class AddEmployeePage extends StatelessWidget {
               index: 6,
               ctrl: ctrl,
               title: 'Family Members',
-              subtitle: 'Nominee allocation, dependents',
+              subtitle: 'Required — add at least one family member',
               accentColor: const Color(0xFF7C3AED),
               child: _FamilyMembersSection(ctrl: ctrl)),
           const SizedBox(height: 10),
@@ -2097,6 +2118,7 @@ class _MissingPanel extends StatelessWidget {
           fields: [
             ...ctrl.missingFields.map(labelForField),
             ...ctrl.incompleteNumbers,
+            if (ctrl.familyMissing) AddEmployeeController.familyMissingLabel,
           ],
           docs: ctrl.missingDocs.map(labelForDoc).toList(),
           consentMissing: ctrl.aadhaarConsentMissing,
@@ -2118,8 +2140,10 @@ class _ProgressStrip extends StatelessWidget {
     return Obx(() {
       final missing = ctrl.missingFields.length +
           ctrl.missingDocs.length +
-          (ctrl.aadhaarConsentMissing ? 1 : 0);
-      final total = fieldMatrix.length + docMatrix.length + 1;
+          (ctrl.aadhaarConsentMissing ? 1 : 0) +
+          (ctrl.familyMissing ? 1 : 0);
+      // +1 Aadhaar consent, +1 Family Members (mandatory)
+      final total = fieldMatrix.length + docMatrix.length + 2;
       final done = (total - missing).clamp(0, total);
       final progress = done / total;
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -3686,6 +3710,31 @@ class _FamilyMembersSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      // Mandatory — shown until the first member is added.
+      Obx(() => ctrl.familyMissing
+          ? Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.warningLight,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              child: Row(children: [
+                const Icon(Icons.info_outline_rounded,
+                    color: AppColors.warning, size: 16),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                      'Required — add at least one family member to create '
+                      'the employee.',
+                      style: AppTextStyles.caption.copyWith(
+                          color: AppColors.warning,
+                          fontWeight: FontWeight.w600)),
+                ),
+              ]),
+            )
+          : const SizedBox.shrink()),
       Obx(() => Column(children: [
             ...ctrl.familyMembers.asMap().entries.map((e) {
               final i = e.key;
